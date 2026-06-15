@@ -27,11 +27,32 @@ function requireAuth(req, res, next) {
  * GET /api/projects
  * Получение списка проектов пользователя
  */
+// routes/projects.js - обновляем GET /api/projects
+
+/**
+ * GET /api/projects
+ * Получение списка проектов пользователя с пагинацией
+ * Query params: page (1-based), limit (default 15), status
+ */
 router.get('/projects', requireAuth, async (req, res) => {
     try {
-        const { status } = req.query;
-        const projects = await logsDb.getUserProjects(req.userId, status);
+        const page = parseInt(req.query.page) || 1;
+        const limit = parseInt(req.query.limit) || 15;
+        const status = req.query.status;
+        const offset = (page - 1) * limit;
         
+        // Получаем проекты с пагинацией
+        const projects = await logsDb.getUserProjectsPaginated(
+            req.userId, 
+            status, 
+            limit, 
+            offset
+        );
+        
+        // Получаем общее количество для пагинации
+        const totalCount = await logsDb.getUserProjectsCount(req.userId, status);
+        
+        // Добавляем статистику к каждому проекту
         const projectsWithStats = await Promise.all(projects.map(async (project) => {
             const stats = await logsDb.getProjectStats(project.id);
             return {
@@ -40,9 +61,18 @@ router.get('/projects', requireAuth, async (req, res) => {
             };
         }));
         
-        res.json({ success: true, projects: projectsWithStats });
+        res.json({ 
+            success: true, 
+            projects: projectsWithStats,
+            pagination: {
+                page,
+                limit,
+                total: totalCount,
+                totalPages: Math.ceil(totalCount / limit)
+            }
+        });
     } catch (err) {
-       
+        console.error('[projects] Ошибка:', err);
         res.status(500).json({ error: err.message });
     }
 });
@@ -156,10 +186,19 @@ router.get('/projects/:id/sessions', requireAuth, async (req, res) => {
  * GET /api/projects/:id/sessions/:sessionId
  * Получение деталей конкретной сессии
  */
+// routes/projects.js - обновляем GET /api/projects/:id/sessions/:sessionId
+
+/**
+ * GET /api/projects/:id/sessions/:sessionId
+ * Получение деталей конкретной сессии с пагинацией по шифрам
+ * Query params: page (1-based), limit (default 100)
+ */
 router.get('/projects/:id/sessions/:sessionId', requireAuth, async (req, res) => {
     try {
         const projectId = parseInt(req.params.id);
         const { sessionId } = req.params;
+        const page = parseInt(req.query.page) || 1;
+        const limit = parseInt(req.query.limit) || 100;
         
         if (isNaN(projectId)) {
             return res.status(400).json({ error: 'Неверный идентификатор проекта' });
@@ -170,7 +209,8 @@ router.get('/projects/:id/sessions/:sessionId', requireAuth, async (req, res) =>
             return res.status(404).json({ error: 'Проект не найден' });
         }
         
-        const session = await logsDb.getSessionDetails(sessionId);
+        // Получаем сессию с пагинацией кодов
+        const session = await logsDb.getSessionDetailsPaginated(sessionId, limit, (page - 1) * limit);
         
         if (!session) {
             return res.status(404).json({ error: 'Сессия не найдена' });
@@ -180,9 +220,18 @@ router.get('/projects/:id/sessions/:sessionId', requireAuth, async (req, res) =>
             return res.status(403).json({ error: 'Доступ запрещён' });
         }
         
-        res.json({ success: true, session });
+        res.json({ 
+            success: true, 
+            session,
+            pagination: {
+                page,
+                limit,
+                total: session.total_codes || 0,
+                totalPages: Math.ceil((session.total_codes || 0) / limit)
+            }
+        });
     } catch (err) {
-     
+        console.error('[projects] Ошибка:', err);
         res.status(500).json({ error: err.message });
     }
 });

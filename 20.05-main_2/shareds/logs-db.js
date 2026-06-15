@@ -1237,6 +1237,113 @@ async function getTopUsersWithStats(days, limit, sortBy = 'accuracy') {
     
     return users;
 }
+// shareds/logs-db.js - добавляем новые методы
+
+/**
+ * Получение проектов пользователя с пагинацией
+ */
+async function getUserProjectsPaginated(userId, status = null, limit = 15, offset = 0) {
+    let sql = `
+        SELECT 
+            p.*,
+            (SELECT COUNT(*) FROM sessions WHERE project_id = p.id) as session_count,
+            (SELECT ISNULL(SUM(total_codes), 0) FROM sessions WHERE project_id = p.id) as total_codes,
+            (SELECT ISNULL(SUM(found_codes), 0) FROM sessions WHERE project_id = p.id) as found_codes,
+            (SELECT ISNULL(SUM(not_found_codes), 0) FROM sessions WHERE project_id = p.id) as not_found_codes,
+            (SELECT ISNULL(SUM(coefficient_matches), 0) FROM sessions WHERE project_id = p.id) as coefficient_matches,
+            (SELECT ISNULL(SUM(coefficient_mismatches), 0) FROM sessions WHERE project_id = p.id) as coefficient_mismatches,
+            (SELECT MAX(updated_at) FROM sessions WHERE project_id = p.id) as last_analysis_date,
+            (SELECT ISNULL(SUM(CASE WHEN cd.status = N'Обратите внимание' OR cd.is_text = 1 THEN 1 ELSE 0 END), 0)
+             FROM code_details cd
+             WHERE cd.session_id IN (SELECT session_id FROM sessions WHERE project_id = p.id)) as warningCount,
+            (SELECT ISNULL(SUM(CASE WHEN cd.status = N'Нельзя применять' OR cd.is_restoration = 1 THEN 1 ELSE 0 END), 0)
+             FROM code_details cd
+             WHERE cd.session_id IN (SELECT session_id FROM sessions WHERE project_id = p.id)) as notAllowedCount
+        FROM user_projects p
+        WHERE p.user_id = @p0
+    `;
+    
+    const params = [userId];
+    
+    if (status) {
+        sql += ` AND p.status = @p1`;
+        params.push(status);
+    }
+    
+    sql += ` ORDER BY p.updated_at DESC OFFSET @p${params.length} ROWS FETCH NEXT @p${params.length + 1} ROWS ONLY`;
+    params.push(offset, limit);
+    
+    return await query(sql, params);
+}
+// shareds/logs-db.js
+
+/**
+ * Получение сессии с пагинацией кодов
+ */
+async function getSessionDetailsPaginated(sessionId, limit = 100, offset = 0) {
+    const session = await getOne(`SELECT * FROM sessions WHERE session_id = @p0`, [sessionId]);
+    if (!session) return null;
+    
+    const codes = await query(`
+        SELECT 
+            id, session_id, position, row_number, position_number, 
+            code, extracted_code, name, status, match_type, status_category,
+            matched_level, is_restoration, is_text, has_comment,
+            is_duplicate, duplicate_count, has_coefficient, coefficient_type,
+            coefficient_value, expected_coefficient, coefficient_match,
+            description, total_amount, quantity, unit, price,
+            volume, formatted_volume, is_main_row, created_at
+        FROM code_details 
+        WHERE session_id = @p0 
+        ORDER BY position
+        OFFSET @p1 ROWS FETCH NEXT @p2 ROWS ONLY
+    `, [sessionId, offset, limit]);
+    
+    const allDetails = await query(`
+        SELECT * FROM position_details WHERE session_id = @p0 ORDER BY position_id, row_number
+    `, [sessionId]);
+    
+    const allMrDetails = await query(`
+        SELECT * FROM mr_details WHERE session_id = @p0 ORDER BY position_id, row_number
+    `, [sessionId]);
+    
+    const detailsByPosition = new Map();
+    for (const detail of allDetails) {
+        if (!detailsByPosition.has(detail.position_id)) {
+            detailsByPosition.set(detail.position_id, { details: [], mrDetails: [] });
+        }
+        detailsByPosition.get(detail.position_id).details.push(detail);
+    }
+    
+    for (const mr of allMrDetails) {
+        if (!detailsByPosition.has(mr.position_id)) {
+            detailsByPosition.set(mr.position_id, { details: [], mrDetails: [] });
+        }
+        detailsByPosition.get(mr.position_id).mrDetails.push(mr);
+    }
+    
+    const enrichedCodes = codes.map(code => {
+        const posDetails = detailsByPosition.get(code.id) || { details: [], mrDetails: [] };
+        return transformCodeRow(code, posDetails.details, posDetails.mrDetails);
+    });
+    
+    return { ...session, codes: enrichedCodes, total_codes: session.total_codes };
+}
+/**
+ * Получение количества проектов пользователя
+ */
+async function getUserProjectsCount(userId, status = null) {
+    let sql = `SELECT COUNT(*) as total FROM user_projects WHERE user_id = @p0`;
+    const params = [userId];
+    
+    if (status) {
+        sql += ` AND status = @p1`;
+        params.push(status);
+    }
+    
+    const result = await getOne(sql, params);
+    return result?.total || 0;
+}
 
 /**
  * Топ ошибок с группировкой по проектам
@@ -1892,5 +1999,8 @@ module.exports = {
     query, 
     getKs2Items,
     adminUpdateProjectStatus,
-    adminDeleteProject
+    adminDeleteProject,
+    getUserProjectsPaginated,
+    getUserProjectsCount,
+    getSessionDetailsPaginated
 };
