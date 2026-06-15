@@ -21,11 +21,12 @@ import {
 import { analyzeKs2, exportKs2ToExcel, displayKs2Session } from './modules/analysis-ks2.js';
 import { renderKs2Table } from './modules/results-renderer.js';
 import { compareEstimateWithKs2, exportComparisonToExcel } from './modules/comparison.js';
-import { copyFilteredCodes } from './modules/reports.js';
+import { copyFilteredCodes, exportToWord } from './modules/reports.js';
 
 
 // Глобальные функции
 window.login = login;
+window.exportToWord = exportToWord;
 window.logout = logout;
 window.selectProject = selectProject;
 window.openProject = openProject;
