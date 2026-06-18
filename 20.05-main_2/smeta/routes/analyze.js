@@ -135,6 +135,11 @@ router.post('/detailed-analyze-unified', requireAuth, (req, res) => {
         const userId = req.userId;
 
         try {
+            // Получаем данные Excel для проверки "эквивалент" во всём документе
+            const XLSX = require('xlsx');
+            const workbook = XLSX.read(fileBuffer, { type: 'buffer', cellDates: true });
+            const sheet = workbook.Sheets[workbook.SheetNames[0]];
+            const excelData = XLSX.utils.sheet_to_json(sheet, { header: 1, defval: '' });
      
             const parseResult = parseEstimate(fileBuffer, displayName);
             if (!parseResult.success) throw new Error(`Ошибка парсинга: ${parseResult.error}`);
@@ -176,9 +181,6 @@ router.post('/detailed-analyze-unified', requireAuth, (req, res) => {
                         totalAmount: pos.totalAmount || 0,
                         rowNumber: pos.rowNumber
                     });
-                    
-                    // Логируем в консоль с деталями
-          
                     
                     continue;
                 }
@@ -331,23 +333,39 @@ router.post('/detailed-analyze-unified', requireAuth, (req, res) => {
                 });
             }
 
-            // ========== ВЫВОД СТАТИСТИКИ ПРОПУСКОВ ==========
-        
-            
-            if (skippedCount > 0) {
-       
-                for (const [reason, count] of Object.entries(skippedReasonGroups)) {
-                
+            // ===================================================================
+            // ========== ПРОВЕРКА НАЛИЧИЯ "ЭКВИВАЛЕНТ" ВО ВСЁМ ДОКУМЕНТЕ ==========
+            // ===================================================================
+            function hasEquivalentInDocument(data) {
+                for (let i = 0; i < data.length; i++) {
+                    const row = data[i];
+                    if (!row) continue;
+                    for (let col = 0; col < row.length; col++) {
+                        const cell = String(row[col] || '').toLowerCase();
+                        if (cell.includes('эквивалент') || cell.includes('или эквивалент')) {
+                            console.log(`[analyze] Найдено слово "эквивалент" в строке ${i+1}, колонка ${col+1}`);
+                            return true;
+                        }
+                    }
                 }
-                
-            
-                for (let i = 0; i < Math.min(10, skippedReasons.length); i++) {
-                    const s = skippedReasons[i];
-
-                }
+                return false;
             }
-            
-      
+
+            const hasEquivalentInDoc = hasEquivalentInDocument(excelData);
+
+            if (!hasEquivalentInDoc) {
+                console.log(`[analyze] ⚠️ Слово "эквивалент" не найдено в документе`);
+                for (const pos of analyzedPositions) {
+                    if (pos.isText === true) {
+                        if (!pos.description.includes('44-ФЗ')) {
+                            pos.description += ' ⚠️ Отсутствует указание "или эквивалент" (ч.1 ст.33 44-ФЗ)';
+                        }
+                    }
+                }
+            } else {
+                console.log(`[analyze] ✅ Слово "эквивалент" найдено в документе`);
+            }
+            // ===================================================================
 
             // ========== СОХРАНЕНИЕ СЕССИИ ==========
             const totalMrAmount = parsedPositions.reduce((sum, p) => sum + (p.mrTotalAmount || 0), 0);
@@ -703,7 +721,358 @@ router.get('/ks2-sessions/:sessionId', async (req, res) => {
         res.status(500).json({ error: error.message });
     }
 });
+// routes/analyze.js - НОВЫЙ МАРШРУТ ДЛЯ НЕСКОЛЬКИХ СМЕТ
 
+/**
+ * Анализ нескольких смет
+ * POST /api/analyze-estimates-multiple
+ * 
+ * Ожидает:
+ * - files: массив файлов .xlsx/.xls (до 10 шт)
+ * - projectId: ID проекта (опционально)
+ * - isRevised: 'true' или 'false' (опционально)
+ * 
+ * Возвращает:
+ * - success: true/false
+ * - filesCount: количество файлов
+ * - totalAmount: общая сумма по всем сметам
+ * - totalAmountFormatted: форматированная сумма
+ * - totalPositions: общее количество позиций
+ * - results: массив результатов по каждому файлу
+ */
+// routes/analyze.js - ИСПРАВЛЕННЫЙ МАРШРУТ ДЛЯ НЕСКОЛЬКИХ СМЕТ
+
+/**
+ * Анализ нескольких смет
+ * POST /api/analyze-estimates-multiple
+ */
+router.post('/analyze-estimates-multiple', requireAuth, upload.array('files', 10), async (req, res) => {
+    const files = req.files || [];
+    
+    if (!files.length) {
+        return res.status(400).json({ 
+            success: false, 
+            error: 'Не загружены файлы смет' 
+        });
+    }
+
+    const projectId = req.body.projectId ? parseInt(req.body.projectId) : null;
+    const userId = req.userId;
+    const isRevised = req.body.isRevised === 'true';
+    const clientIp = req.ip || req.connection?.remoteAddress || 'unknown';
+
+    const user = await usersDb.getUserById(userId);
+    if (!user) {
+        return res.status(401).json({ 
+            success: false, 
+            error: 'Пользователь не найден' 
+        });
+    }
+
+    const results = [];
+    let totalAmount = 0;
+    let totalPositions = 0;
+    let successCount = 0;
+    let errorCount = 0;
+
+    for (let idx = 0; idx < files.length; idx++) {
+        const file = files[idx];
+        const filePath = file.path;
+        const displayName = getOriginalDisplayName(file.filename);
+
+        try {
+            const fileBuffer = fs.readFileSync(filePath);
+            
+            // Получаем данные Excel для проверки "эквивалент"
+            const XLSX = require('xlsx');
+            const workbook = XLSX.read(fileBuffer, { type: 'buffer', cellDates: true });
+            const sheet = workbook.Sheets[workbook.SheetNames[0]];
+            const excelData = XLSX.utils.sheet_to_json(sheet, { header: 1, defval: '' });
+
+            const parseResult = parseEstimate(fileBuffer, displayName);
+            
+            if (!parseResult.success) {
+                throw new Error(`Ошибка парсинга: ${parseResult.error}`);
+            }
+
+            const parsedPositions = parseResult.items || [];
+            const sessionCodeCache = new Map();
+            const analyzedPositions = [];
+
+            let textCount = 0, warningCount = 0, notAllowedCount = 0, notFoundCount = 0, foundCount = 0;
+            let coefficientMatches = 0, coefficientMismatches = 0;
+
+            for (const pos of parsedPositions) {
+                const positionNumber = pos.positionNumber;
+                const codeRaw = pos.code;
+                const totalAmountPos = pos.totalAmount || 0;
+                const actualCoefficient = pos.coefficient !== null && pos.coefficient !== undefined 
+                    ? Math.round(pos.coefficient * 100) / 100 
+                    : null;
+                const quantity = pos.quantity;
+                const unit = pos.unit;
+                const name = pos.name;
+                const volume = pos.volume;
+                const formattedVolume = pos.formattedVolume;
+                const price = pos.price;
+
+                const { code: extractedCode } = extractCodeFromStrings(codeRaw);
+                const isTextPosition = pos.isTextPosition || (!extractedCode && codeRaw && codeRaw.length > 0);
+
+                // ========== ТЕКСТОВАЯ СТРОКА ==========
+                if (isTextPosition) {
+                    textCount++;
+                    analyzedPositions.push({
+                        positionNumber: positionNumber,
+                        code: codeRaw,
+                        extractedCode: null,
+                        name: name,
+                        status: 'Обратите внимание',
+                        statusCategory: 'text',
+                        matchType: 'text',
+                        description: '📝 Текстовая строка - цена поставщика',
+                        totalAmount: totalAmountPos,
+                        quantity: quantity,
+                        unit: unit,
+                        price: price,
+                        actualCoefficient: actualCoefficient,
+                        expectedCoefficient: null,
+                        coefficientMatch: null,
+                        isText: true,
+                        isRestoration: false,
+                        hasDetails: (pos.details && pos.details.length > 0),
+                        details: pos.details || [],
+                        mrDetails: pos.mrDetails || [],
+                        mrTotalAmount: pos.mrTotalAmount || 0,
+                        volume: volume,
+                        formattedVolume: formattedVolume,
+                        hasComment: false,
+                        isDuplicate: false,
+                        duplicateCount: 0,
+                        hasCoefficient: (actualCoefficient !== null && actualCoefficient !== 1),
+                        coefficientType: 'none',
+                        rowNumber: pos.rowNumber,
+                        fileName: displayName,
+                        positionName: name
+                    });
+                    continue;
+                }
+
+                // ========== НЕ УДАЛОСЬ ИЗВЛЕЧЬ КОД ==========
+                if (!extractedCode) {
+                    notFoundCount++;
+                    analyzedPositions.push({
+                        positionNumber: positionNumber,
+                        code: codeRaw,
+                        extractedCode: null,
+                        name: name,
+                        status: 'НЕ НАЙДЕН',
+                        statusCategory: 'warning',
+                        matchType: 'none',
+                        description: 'Не удалось извлечь код из строки',
+                        totalAmount: totalAmountPos,
+                        quantity: quantity,
+                        unit: unit,
+                        price: price,
+                        actualCoefficient: actualCoefficient,
+                        expectedCoefficient: null,
+                        coefficientMatch: null,
+                        isText: false,
+                        isRestoration: false,
+                        hasDetails: false,
+                        details: [],
+                        volume: volume,
+                        formattedVolume: formattedVolume,
+                        hasComment: false,
+                        isDuplicate: false,
+                        duplicateCount: 0,
+                        hasCoefficient: false,
+                        coefficientType: 'none',
+                        rowNumber: pos.rowNumber,
+                        fileName: displayName,
+                        positionName: name
+                    });
+                    continue;
+                }
+
+                // ========== ПОИСК КОДА В БД ==========
+                const found = await codesDb.findHierarchicalMatch(extractedCode, sessionCodeCache);
+                if (found) foundCount++;
+
+                // ========== АНАЛИЗ КОЭФФИЦИЕНТА ==========
+                const analysis = evaluateCoefficientAnalysis({
+                    actualCoefficient: actualCoefficient,
+                    expectedCoefficient: found?.coefficient_value,
+                    isRestoration: (found?.matchType === 'restoration'),
+                    found: !!found,
+                    baseStatus: found?.status || 'Доступен',
+                    baseDescription: found?.description || ''
+                });
+
+                if (analysis.coefficientMatch === true) coefficientMatches++;
+                if (analysis.coefficientMatch === false) coefficientMismatches++;
+                if (analysis.statusCategory === 'warning') warningCount++;
+                if (analysis.statusCategory === 'notallowed') notAllowedCount++;
+                if (!found && analysis.statusCategory !== 'text') notFoundCount++;
+
+                analyzedPositions.push({
+                    positionNumber: positionNumber,
+                    code: codeRaw,
+                    extractedCode: extractedCode,
+                    name: name,
+                    status: analysis.status,
+                    statusCategory: analysis.statusCategory,
+                    matchType: found?.matchType || 'none',
+                    description: analysis.description,
+                    totalAmount: totalAmountPos,
+                    quantity: quantity,
+                    unit: unit,
+                    price: price,
+                    actualCoefficient: actualCoefficient,
+                    expectedCoefficient: analysis.expectedCoefficient,
+                    coefficientMatch: analysis.coefficientMatch,
+                    isText: false,
+                    isRestoration: (found?.matchType === 'restoration'),
+                    hasDetails: (pos.details && pos.details.length > 0),
+                    details: pos.details || [],
+                    mrDetails: pos.mrDetails || [],
+                    mrTotalAmount: pos.mrTotalAmount || 0,
+                    volume: volume,
+                    formattedVolume: formattedVolume,
+                    hasComment: false,
+                    isDuplicate: false,
+                    duplicateCount: 0,
+                    hasCoefficient: (actualCoefficient !== null && actualCoefficient !== 1),
+                    coefficientType: found?.coefficient_type || 'none',
+                    rowNumber: pos.rowNumber,
+                    fileName: displayName,
+                    positionName: name
+                });
+            }
+
+            // ========== ПРОВЕРКА НА "ЭКВИВАЛЕНТ" ==========
+            function hasEquivalentInDocument(data) {
+                for (let i = 0; i < data.length; i++) {
+                    const row = data[i];
+                    if (!row) continue;
+                    for (let col = 0; col < row.length; col++) {
+                        const cell = String(row[col] || '').toLowerCase();
+                        if (cell.includes('эквивалент') || cell.includes('или эквивалент')) {
+                            return true;
+                        }
+                    }
+                }
+                return false;
+            }
+
+            const hasEquivalentInDoc = hasEquivalentInDocument(excelData);
+
+            if (!hasEquivalentInDoc) {
+                for (const pos of analyzedPositions) {
+                    if (pos.isText === true && !pos.description.includes('44-ФЗ')) {
+                        pos.description += ' ⚠️ Отсутствует указание "или эквивалент" (ч.1 ст.33 44-ФЗ)';
+                    }
+                }
+            }
+
+            // ========== СОХРАНЕНИЕ СЕССИИ ==========
+            const sessionId = Date.now().toString() + '-' + Math.random().toString(36).substr(2, 8);
+            const estimateName = parseResult.sheetName || displayName;
+            
+            const totalMrAmount = parsedPositions.reduce((sum, p) => sum + (p.mrTotalAmount || 0), 0);
+            const totalMrRows = parsedPositions.reduce((sum, p) => sum + (p.mrDetails?.length || 0), 0);
+            const positionsWithMr = parsedPositions.filter(p => (p.mrDetails?.length || 0) > 0).length;
+
+            // ✅ ИСПРАВЛЕНО: используем clientIp вместо undefined ip
+            await logsDb.createSession(sessionId, {
+                user: { fullname: user.fullname, institution: user.institution },
+                ip: clientIp,
+                filename: displayName,
+                estimateName: estimateName,
+                isRevised: isRevised,
+                totalCodes: analyzedPositions.length,
+                foundCodes: foundCount,
+                notFoundCodes: notFoundCount,
+                totalAmount: parseResult.totalAmount,
+                totalMrAmount: totalMrAmount,
+                totalMrRows: totalMrRows,
+                positionsWithMr: positionsWithMr,
+                coefficientMatches: coefficientMatches,
+                coefficientMismatches: coefficientMismatches,
+                status: 'completed',
+                project_id: projectId
+            });
+
+            await logsDb.addCodeDetailsBatch(sessionId, analyzedPositions);
+
+            if (projectId) {
+                await logsDb.updateProjectSession(projectId, userId, sessionId, estimateName, displayName);
+            }
+
+            const problemPositions = analyzedPositions.filter(pos => 
+                pos.statusCategory === 'warning' || 
+                pos.statusCategory === 'notallowed' || 
+                pos.isText === true
+            );
+
+            results.push({
+                fileName: displayName,
+                success: true,
+                sessionId: sessionId,
+                totalAmount: parseResult.totalAmount,
+                totalPositions: analyzedPositions.length,
+                positions: problemPositions,
+                allPositions: analyzedPositions,
+                stats: {
+                    totalPositions: analyzedPositions.length,
+                    foundCount: foundCount,
+                    notFoundCount: notFoundCount,
+                    warningCount: warningCount,
+                    notAllowedCount: notAllowedCount,
+                    textCount: textCount,
+                    coefficientMatches: coefficientMatches,
+                    coefficientMismatches: coefficientMismatches,
+                    totalMrAmount: totalMrAmount,
+                    totalMrRows: totalMrRows,
+                    positionsWithMr: positionsWithMr
+                }
+            });
+
+            successCount++;
+            totalAmount += parseResult.totalAmount;
+            totalPositions += analyzedPositions.length;
+
+            try { fs.unlinkSync(filePath); } catch(e) {}
+
+        } catch (error) {
+            console.error(`[analyze-multiple] Ошибка обработки ${displayName}:`, error);
+            
+            results.push({
+                fileName: displayName,
+                success: false,
+                error: error.message || 'Ошибка анализа'
+            });
+            
+            errorCount++;
+            
+            try { if (fs.existsSync(filePath)) fs.unlinkSync(filePath); } catch(e) {}
+        }
+    }
+
+    res.json({
+        success: true,
+        filesCount: files.length,
+        successCount: successCount,
+        errorCount: errorCount,
+        totalAmount: totalAmount,
+        totalAmountFormatted: totalAmount.toLocaleString('ru-RU', { 
+            minimumFractionDigits: 2, 
+            maximumFractionDigits: 2 
+        }),
+        totalPositions: totalPositions,
+        results: results
+    });
+});
 // ==================== ЭКСПОРТ КС-2 В EXCEL ====================
 router.post('/export-ks2-excel', requireAuth, async (req, res) => {
     try {

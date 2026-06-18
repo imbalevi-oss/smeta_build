@@ -36,22 +36,43 @@
             <div class="header-content">
                 <div class="logo-area">
                     <div class="logo-icon"><i class="fas fa-gavel"></i></div>
-                    <div class="logo-text"><h2>Проверка смет</h2><p></p></div>
+                    <div class="logo-text"><h2>Проверка смет</h2><p>Анализ сметной документации</p></div>
                 </div>
                 <div class="header-actions">
                     <div class="db-status"><div class="status-dot"></div><span id="dbInfoText">База данных доступна</span></div>
-                    <button class="mosru-btn" onclick="window.open('https://www.mos.ru/depr/documents/cenovaya-politika/cenoobrazovanie-v-gorodskom-khozyaistve/', '_blank')"><i class="fas fa-external-link-alt"></i> Мос.ру</button>
+                    <button class="theme-toggle" onclick="toggleTheme()" title="Переключить тему">
+                        <i class="fas fa-moon"></i>
+                    </button>
+                    <button class="mosru-btn" onclick="window.open('https://www.mos.ru/depr/documents/cenovaya-politika/cenoobrazovanie-v-gorodskom-khozyaistve/', '_blank')">
+                        <i class="fas fa-external-link-alt"></i> Мос.ру
+                    </button>
                 </div>
             </div>
         </div>
 
         <div class="main-content">
-            <div class="user-card">
-                <div class="user-info">
-                    <div class="user-avatar"><i class="fas fa-user-circle"></i></div>
-                    <span id="userName">Пользователь</span>
+            <!-- User Card - УВЕЛИЧЕННЫЙ -->
+            <div class="user-card" style="padding: 20px 28px;">
+                <div class="user-info" style="gap: 20px;">
+                    <div class="user-avatar" onclick="window.showAvatarModal()" style="cursor: pointer; position: relative; width: 72px; height: 72px;">
+                        <img id="userAvatarImg" src="/avatars/default.svg" alt="Аватар" 
+                             style="width: 72px; height: 72px; border-radius: 50%; display: block; background: #f1f5f9; border: 3px solid #e2e8f0; transition: all 0.3s ease;">
+                        <i class="fas fa-user-circle" style="display: none; font-size: 72px; color: #9ca3af;"></i>
+                        <div class="avatar-edit-badge" style="position: absolute; bottom: 0px; right: 0px; background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); color: white; border-radius: 50%; width: 26px; height: 26px; display: flex; align-items: center; justify-content: center; font-size: 13px; border: 3px solid white; box-shadow: 0 2px 8px rgba(102, 126, 234, 0.4); transition: all 0.3s ease;">
+                            <i class="fas fa-camera"></i>
+                        </div>
+                    </div>
+                    <div>
+                        <span id="userName" style="font-size: 20px; font-weight: 700; color: #1f2937;">Пользователь</span>
+                        <div style="font-size: 13px; color: #6b7280; margin-top: 4px;">
+                            <span id="userInstitution"></span>
+                            <span id="userRole" style="margin-left: 12px; padding: 3px 12px; background: #e0e7ff; border-radius: 20px; color: #4f46e5; font-size: 11px; font-weight: 600;"></span>
+                        </div>
+                    </div>
                 </div>
-                <button class="logout-btn" onclick="logout()"><i class="fas fa-sign-out-alt"></i> Выйти</button>
+                <button class="logout-btn" onclick="logout()" style="padding: 12px 24px; font-size: 14px;">
+                    <i class="fas fa-sign-out-alt"></i> Выйти
+                </button>
             </div>
 
             <!-- Tabs -->
@@ -67,10 +88,16 @@
                         <h3><i class="fas fa-folder-open"></i> Мои проекты</h3>
                         <button onclick="showNewProjectModal()" class="btn-purple"><i class="fas fa-plus"></i> Новый проект</button>
                     </div>
-                    <div style="display:flex;gap:10px;margin-bottom:24px;border-bottom:1px solid #e2e8f0;padding-bottom:12px;">
-                        <button class="project-filter-chip active" data-filter="all" onclick="filterProjectsByStatus('all')"><i class="fas fa-list"></i> Все <span id="filterCountAll">0</span></button>
-                        <button class="project-filter-chip" data-filter="active" onclick="filterProjectsByStatus('active')"><i class="fas fa-play-circle"></i> Активные <span id="filterCountActive">0</span></button>
-                        <button class="project-filter-chip" data-filter="archived" onclick="filterProjectsByStatus('archived')"><i class="fas fa-archive"></i> В архиве <span id="filterCountArchived">0</span></button>
+                    <div style="display:flex;gap:10px;margin-bottom:24px;border-bottom:1px solid #e2e8f0;padding-bottom:12px;flex-wrap:wrap;">
+                        <button class="project-filter-chip active" data-filter="all" onclick="filterProjectsByStatus('all')">
+                            <i class="fas fa-list"></i> Все <span id="filterCountAll">0</span>
+                        </button>
+                        <button class="project-filter-chip" data-filter="active" onclick="filterProjectsByStatus('active')">
+                            <i class="fas fa-play-circle"></i> Активные <span id="filterCountActive">0</span>
+                        </button>
+                        <button class="project-filter-chip" data-filter="archived" onclick="filterProjectsByStatus('archived')">
+                            <i class="fas fa-archive"></i> В архиве <span id="filterCountArchived">0</span>
+                        </button>
                     </div>
                     <div id="projectsList" class="projects-grid"></div>
                 </div>
@@ -95,51 +122,57 @@
                         <div class="check-mode-header">
                             <div class="check-mode-title"><i class="fas fa-cog"></i> Режим проверки:</div>
                             <div class="check-mode-buttons">
-                                <button id="modeUniversal" class="mode-btn active" onclick="switchCheckMode('universal')"><i class="fas fa-magic"></i> Универсальный</button>
+                                <button id="modeUniversal" class="mode-btn active" onclick="switchCheckMode('universal')">
+                                    <i class="fas fa-magic"></i> Универсальный
+                                </button>
                             </div>
                         </div>
-                        <div id="modeDescription" class="mode-description"><i class="fas fa-info-circle"></i><span>Универсальный режим: автоматическое определение колонок по заголовкам</span></div>
+                        <div id="modeDescription" class="mode-description">
+                            <i class="fas fa-info-circle"></i>
+                            <span>Универсальный режим: автоматическое определение колонок по заголовкам</span>
+                        </div>
                     </div>
 
-<div class="upload-grid">
-    <!-- Зона сметы -->
-    <div>
-        <div id="dropArea" class="upload-card">
-            <input type="file" id="fileInput" accept=".xlsx,.xls" class="hidden">
-            <div class="upload-icon"><i class="fas fa-cloud-upload-alt"></i></div>
-            <div class="upload-title" id="dropText">Перетащите файл сметы сюда</div>
-            <div class="upload-subtitle">или нажмите для выбора</div>
-            <div class="upload-subtitle">.xlsx, .xls до 10 МБ</div>
-        </div>
-        <button type="button" id="analyzeEstimateBtn" class="analyze-btn analyze-estimate-btn" style="margin-top: 16px; width: 100%;" disabled>
-            <i class="fas fa-chart-line"></i> Анализировать смету
-        </button>
-        <!-- В workspaceTab, после upload-grid -->
-<div style="display: flex; gap: 12px; margin: 20px 0;">
-<div class="header-actions">
-    <a href="/comparison.html" class="mosru-btn" style="background: linear-gradient(135deg, #10b981 0%, #059669 100%); text-decoration: none;">
-        <i class="fas fa-balance-scale"></i> Сравнить смету и КС-2
-    </a>
-    <!-- остальные кнопки -->
+                    <div class="upload-grid">
+                        <!-- Зона сметы -->
+                        <div>
+                         <!-- Зона сметы -->
+<div id="dropArea" class="upload-card">
+    <!-- Меняем input, чтобы можно было выбрать несколько файлов -->
+    <input type="file" id="fileInput" accept=".xlsx,.xls" multiple class="hidden">
+    <div class="upload-icon"><i class="fas fa-cloud-upload-alt"></i></div>
+    <div class="upload-title" id="dropText">Перетащите файлы сметы сюда</div>
+    <div class="upload-subtitle">или нажмите для выбора (можно несколько)</div>
+    <div class="upload-subtitle">.xlsx, .xls до 10 МБ</div>
+    <!-- Список загруженных файлов сметы -->
+    <div id="estimateFileList" class="file-list" style="margin-top: 12px;"></div>
 </div>
-</div>
-    </div>
+<button type="button" id="analyzeEstimateBtn" class="analyze-btn analyze-estimate-btn" style="margin-top: 16px; width: 100%;" disabled>
+    <i class="fas fa-chart-line"></i> Анализировать все сметы
+</button>
+                            <div style="display: flex; gap: 12px; margin: 20px 0;">
+                                <a href="/comparison.html" class="mosru-btn" style="background: linear-gradient(135deg, #10b981 0%, #059669 100%); text-decoration: none;">
+                                    <i class="fas fa-balance-scale"></i> Сравнить смету и КС-2
+                                </a>
+                            </div>
+                        </div>
 
-    <!-- Зона КС-2 -->
-    <div>
-        <div id="ks2Area" class="upload-card ks2-card">
-            <input type="file" id="ks2Input" accept=".xlsx,.xls" multiple class="hidden">
-            <div class="upload-icon"><i class="fas fa-file-alt"></i></div>
-            <div class="upload-title" id="ks2DropText">Перетащите файлы КС-2 сюда</div>
-            <div class="upload-subtitle">или нажмите для выбора (можно несколько)</div>
-            <div class="upload-subtitle">.xlsx, .xls, до 10 МБ каждый</div>
-            <div id="ks2FileList" class="ks2-file-list"></div>
-        </div>
-        <button type="button" id="analyzeKs2Btn" class="analyze-btn ks2-analyze-btn" style="margin-top: 16px; width: 100%;" disabled>
-            <i class="fas fa-chart-line"></i> Анализировать КС-2
-        </button>
-    </div>
-</div>
+                        <!-- Зона КС-2 -->
+                        <div>
+                            <div id="ks2Area" class="upload-card ks2-card">
+                                <input type="file" id="ks2Input" accept=".xlsx,.xls" multiple class="hidden">
+                                <div class="upload-icon"><i class="fas fa-file-alt"></i></div>
+                                <div class="upload-title" id="ks2DropText">Перетащите файлы КС-2 сюда</div>
+                                <div class="upload-subtitle">или нажмите для выбора (можно несколько)</div>
+                                <div class="upload-subtitle">.xlsx, .xls, до 10 МБ каждый</div>
+                                <div id="ks2FileList" class="ks2-file-list"></div>
+                            </div>
+                            <button type="button" id="analyzeKs2Btn" class="analyze-btn ks2-analyze-btn" style="margin-top: 16px; width: 100%;" disabled>
+                                <i class="fas fa-chart-line"></i> Анализировать КС-2
+                            </button>
+                        </div>
+                    </div>
+
                     <!-- БЛОК ИСТОРИИ АНАЛИЗОВ -->
                     <div id="historySection" class="history-section">
                         <div class="history-header">
@@ -150,46 +183,57 @@
                             <div style="padding:30px;text-align:center;color:#9ca3af;"><i class="fas fa-spinner fa-spin"></i> Загрузка истории...</div>
                         </div>
                     </div>
-<div id="projectsPagination"></div>
+
                     <div id="stats" class="hidden" style="display:none;"></div>
 
                     <div id="results" class="hidden" style="display:none;">
                         <div class="results-card">
                             <div class="results-header">
                                 <div class="results-title"><i class="fas fa-table-list"></i><h3>Результаты проверки</h3></div>
-                                <div class="btn-group">
-                                    <button id="fullReportBtn" class="btn-icon btn-purple hidden" onclick="generateFullReport()"><i class="fas fa-chart-bar"></i> Полный отчёт</button>
-                                    <button id="excelReportBtn" class="btn-icon btn-purple hidden" onclick="downloadExcelReport()"><i class="far fa-file-excel"></i> Excel</button>
-                                    <button id="copyLetterBtn" class="btn btn-secondary" onclick="exportToWord()">📄 Экспорт в Word</button>
-                                    <button id="copyLetterBtn" class="btn btn-secondary" onclick="copyFilteredCodes()">📋 Копировать письмо</button>
-                                    <button id="resetBtn" class="btn-icon btn-gray hidden" onclick="resetWorkspace()"><i class="fas fa-times"></i> Сброс</button>
+                                <div class="btn-group" style="display: flex; flex-wrap: wrap; gap: 8px;">
+                                    <button id="fullReportBtn" class="btn-icon btn-purple hidden" onclick="generateFullReport()">
+                                        <i class="fas fa-chart-bar"></i> Полный отчёт
+                                    </button>
+                                    <button id="excelReportBtn" class="btn-icon btn-purple hidden" onclick="downloadExcelReport()">
+                                        <i class="far fa-file-excel"></i> Excel
+                                    </button>
+                                    <button id="copyLetterBtn" class="btn-icon btn-secondary" onclick="copyFilteredCodes()" style="display:none;">
+                                        <i class="fas fa-copy"></i> Копировать письмо
+                                    </button>
+                                    <button id="wordExportBtn" class="btn-icon btn-secondary" onclick="exportToWord()" style="display:none;">
+                                        <i class="fas fa-file-word"></i> Word
+                                    </button>
+                                    <button id="resetBtn" class="btn-icon btn-gray hidden" onclick="resetWorkspace()">
+                                        <i class="fas fa-times"></i> Сброс
+                                    </button>
                                 </div>
                             </div>
 
                             <div id="estimateResultsView">
                                 <div class="filter-bar">
                                     <span class="filter-label">Фильтр:</span>
-                                    <button class="chip active" data-status="warning">⚠️ Обратите внимание</button>
-                                    <button class="chip" data-status="notallowed">❌ Нельзя применить</button>
-                                    <button class="chip" data-status="textonly">📝 Проверка цены поставщика</button>
+                                    <button class="chip active" data-status="all" onclick="filterAndDisplayResults()">Все</button>
+                                    <button class="chip" data-status="warning" onclick="filterAndDisplayResults()">⚠️ Обратите внимание</button>
+                                    <button class="chip" data-status="notallowed" onclick="filterAndDisplayResults()">❌ Нельзя применить</button>
+                                    <button class="chip" data-status="textonly" onclick="filterAndDisplayResults()">📝 Цена поставщика</button>
                                 </div>
 
                                 <div class="table-wrapper">
-                                    <table class="data-table estimate-table">
-                                        <thead id="estimateTableHead">
-                                            <tr>
-                                                <th>№ п/п</th>
-                                                <th>Код</th>
-                                                <th>Наименование</th>
-                                                <th>Статус</th>
-                                                <th>Причина</th>
-                                                <th>Сумма, ₽</th>
-                                            </tr>
-                                        </thead>
-                                        <tbody id="estimateTableBody"></tbody>
-                                    </table>
+                                <table class="data-table estimate-table">
+    <thead id="estimateTableHead">
+        <tr>
+            <th>№ п/п</th>
+            <th id="fileNameHeader" style="display:none;">Файл</th> <!-- Скрыта по умолчанию -->
+            <th>Код</th>
+            <th>Наименование</th>
+            <th>Статус</th>
+            <th>Причина</th>
+            <th>Сумма, ₽</th>
+        </tr>
+    </thead>
+    <tbody id="estimateTableBody"></tbody>
+</table>
                                 </div>
-                                
                             </div>
 
                             <div id="ks2ResultsView" class="hidden" style="display:none;">
@@ -219,7 +263,6 @@
                 </div>
             </div>
         </div>
-        <div id="codesPagination"></div>
     </div>
 
     <!-- New Project Modal -->
@@ -235,7 +278,9 @@
     </div>
 
     <!-- Loading Overlay -->
-    <div id="loading" class="loading-overlay" style="display:none;"><div class="loading-spinner"></div></div>
+    <div id="loading" class="loading-overlay" style="display:none;">
+        <div class="loading-spinner"></div>
+    </div>
 
     <!-- Notifications -->
     <div id="error" class="notification" style="display:none;">

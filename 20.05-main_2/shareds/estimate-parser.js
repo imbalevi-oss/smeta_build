@@ -1,7 +1,65 @@
 // shareds/estimate-parser.js
-// ЕДИНЫЙ ПАРСЕР СМЕТ (ИСПРАВЛЕННАЯ ВЕРСИЯ С ПОДРОБНЫМ ЛОГИРОВАНИЕМ)
+// ЕДИНЫЙ ПАРСЕР СМЕТ (ВЕРСИЯ С ПОДРОБНЫМ ЛОГИРОВАНИЕМ КОЭФФИЦИЕНТОВ, ПОЗИЦИЙ, СУММ И ШИФРОВ)
 
 const XLSX = require('xlsx');
+const fs = require('fs');
+
+// ==================== НАСТРОЙКА ЛОГИРОВАНИЯ ====================
+const LOG_ENABLED = true;
+const LOG_FILE = './parser-debug.log';
+
+function log(message, data = null) {
+    if (!LOG_ENABLED) return;
+    
+    const timestamp = new Date().toISOString();
+    let logMessage = `[${timestamp}] ${message}`;
+    
+    if (data !== null) {
+        if (typeof data === 'object') {
+            logMessage += '\n' + JSON.stringify(data, null, 2);
+        } else {
+            logMessage += ' ' + data;
+        }
+    }
+    
+    console.log(logMessage);
+    
+    // Запись в файл
+    try {
+        fs.appendFileSync(LOG_FILE, logMessage + '\n');
+    } catch (e) {
+        // Игнорируем ошибки записи в файл
+    }
+}
+
+function logSection(title) {
+    log('='.repeat(80));
+    log(`🔍 ${title}`);
+    log('='.repeat(80));
+}
+
+function logTable(data, columns) {
+    if (!data || data.length === 0) return;
+    
+    // Определяем ширину колонок
+    const colWidths = {};
+    columns.forEach(col => {
+        colWidths[col] = Math.max(col.length, ...data.map(row => String(row[col] || '').length));
+    });
+    
+    // Заголовок
+    let header = columns.map(col => col.padEnd(colWidths[col])).join(' | ');
+    log('─'.repeat(header.length + (columns.length - 1) * 3));
+    log(header);
+    log('─'.repeat(header.length + (columns.length - 1) * 3));
+    
+    // Данные
+    data.forEach(row => {
+        const line = columns.map(col => String(row[col] || '').padEnd(colWidths[col])).join(' | ');
+        log(line);
+    });
+    log('─'.repeat(header.length + (columns.length - 1) * 3));
+}
 
 // ==================== КОНФИГУРАЦИЯ ====================
 const PARSER_CONFIG = {
@@ -181,29 +239,20 @@ function containsStopWords(str) {
     return false;
 }
 
-/**
- * ИСПРАВЛЕННАЯ: извлечение кода из строки
- * Теперь более щадящая - не отбрасывает потенциально валидные коды
- */
-/**
- * ИСПРАВЛЕННАЯ: извлечение кода из строки
- * Только два формата шифра:
- * 1) X.XX-XXXX-X-X/X (полный)
- * 2) X.XX-XXXX-X (короткий)
- * 
- * Всё остальное = цена поставщика (текстовая строка)
- */
 function extractCodeFromStrings(str) {
     if (!str || typeof str !== 'string') {
+        log(`[extractCode] Входные данные невалидны: ${str}`);
         return { code: null, comment: str || '', isTextPosition: true };
     }
     
     const trimmed = str.trim();
     if (trimmed === '') {
+        log(`[extractCode] Пустая строка`);
         return { code: null, comment: '', isTextPosition: false };
     }
     
     const lowerTrimmed = trimmed.toLowerCase();
+    log(`[extractCode] Обработка: "${trimmed}"`);
     
     // ШАГ 0: Явные маркеры текстовой строки
     const textMarkers = [
@@ -215,6 +264,7 @@ function extractCodeFromStrings(str) {
     
     for (const marker of textMarkers) {
         if (lowerTrimmed.includes(marker)) {
+            log(`[extractCode] ⚠️ Найден маркер текста: "${marker}" → isTextPosition=true`);
             return { code: null, comment: trimmed, isTextPosition: true };
         }
     }
@@ -223,10 +273,11 @@ function extractCodeFromStrings(str) {
     const prefixMatch = trimmed.match(/^(?:ГЭСН|ФЕР|ТЕР|СН|МТСН|ТСН|МРР|ГСН)?\s*/i);
     const afterPrefix = prefixMatch ? trimmed.substring(prefixMatch[0].length) : trimmed;
     
+    if (prefixMatch) {
+        log(`[extractCode] Префикс удалён: "${prefixMatch[0]}" → осталось: "${afterPrefix}"`);
+    }
+    
     // ШАГ 2: ЕДИНЫЙ паттерн шифра
-    // Структура: X.X-XXXX... (часть.сборник-расценка-доп.сегменты)
-    // Доп. сегменты: от 2 до 4 блоков цифр через дефис
-    // В конце опционально /цифры
     const codePattern = /^(\d{1,2}\.\d{1,2}-\d{1,4}(?:-\d{1,4}){1,3}(?:\/\d{1,2})?)/;
     
     const match = afterPrefix.match(codePattern);
@@ -234,6 +285,7 @@ function extractCodeFromStrings(str) {
     if (match) {
         const code = match[1];
         const comment = afterPrefix.substring(match[0].length).trim();
+        log(`[extractCode] ✅ НАЙДЕН ШИФР: "${code}", комментарий: "${comment}"`);
         
         return {
             code: code,
@@ -243,23 +295,23 @@ function extractCodeFromStrings(str) {
     }
     
     // ШАГ 3: Не шифр → текстовая строка
+    log(`[extractCode] ❌ ШИФР НЕ НАЙДЕН → isTextPosition=true`);
     return {
         code: null,
         comment: trimmed,
         isTextPosition: true
     };
 }
+
 // ==================== ФУНКЦИИ ПОИСКА ЗАГОЛОВКОВ И КОЛОНОК ====================
 
-/**
- * ПОИСК СТРОК ЗАГОЛОВКОВ
- * Возвращает массив индексов строк, которые содержат заголовки таблицы
- */
 function findHeaderRows(data) {
+    logSection('ПОИСК СТРОК ЗАГОЛОВКОВ');
+    
     const headerRows = [];
     const headerKeywords = PARSER_CONFIG.universal.headerKeywords;
     
- 
+    log(`Поиск заголовков в первых 50 строках...`);
     
     for (let i = 0; i < Math.min(50, data.length); i++) {
         const row = data[i];
@@ -283,37 +335,36 @@ function findHeaderRows(data) {
         // Если нашли хотя бы 2 ключевых слова в строке - это строка заголовка
         if (matchCount >= 2) {
             headerRows.push(i);
+            log(`Строка ${i+1}: найдено ${matchCount} ключевых слов: ${matchedKeywords.join(', ')}`);
             
+            // Показываем содержимое строки
+            const rowPreview = row.slice(0, 10).map(c => String(c || '').substring(0, 20)).join(' | ');
+            log(`  Содержимое: ${rowPreview}`);
         }
     }
     
     if (headerRows.length === 0) {
-        
+        log('⚠️ Строки заголовков НЕ НАЙДЕНЫ!');
     } else {
- 
+        log(`✅ Найдено ${headerRows.length} строк заголовков: ${headerRows.map(r => r+1).join(', ')}`);
     }
     
     return headerRows;
 }
 
-/**
- * ОПРЕДЕЛЕНИЕ КОЛОНОК ИЗ МНОГОСТРОЧНОГО ЗАГОЛОВКА
- * Объединяет все строки заголовков и ищет ключевые слова
- */
 function detectColumnsFromMultiRowHeader(data, headerRows) {
-    
+    logSection('ОПРЕДЕЛЕНИЕ КОЛОНОК ИЗ ЗАГОЛОВКОВ');
     
     const columns = { position: -1, code: -1, coefficient: -1, amount: -1 };
     const keywords = PARSER_CONFIG.columnKeywords;
     const headerCells = [];
     
-
+    log(`Анализ ${headerRows.length} строк заголовков...`);
     
     // Объединяем все строки заголовков
     for (const rowIdx of headerRows) {
         const row = data[rowIdx];
         if (!row) continue;
-        
         
         for (let colIdx = 0; colIdx < row.length; colIdx++) {
             const cell = String(row[colIdx] || '').toLowerCase();
@@ -322,90 +373,79 @@ function detectColumnsFromMultiRowHeader(data, headerRows) {
         }
     }
     
-    // Анализируем объединённые заголовки
- 
+    // ===== 1. СНАЧАЛА ТОЧНОЕ СОВПАДЕНИЕ ДЛЯ КОЭФФИЦИЕНТОВ =====
+    const exactCoeffPhrases = ['поправочные коэффициенты', 'поправочн'];
+    for (let col = 0; col < headerCells.length; col++) {
+        const cell = headerCells[col] || '';
+        if (exactCoeffPhrases.some(phrase => cell.includes(phrase))) {
+            columns.coefficient = col;
+            log(`📊 Колонка коэффициентов (точное совпадение): ${col+1} (${String.fromCharCode(65+col)}) - "${cell.trim()}"`);
+            break;
+        }
+    }
     
-    headerCells.forEach((cellStr, index) => {
-        if (!cellStr) return;
-        
-        if (columns.position === -1 && keywords.position.some(kw => cellStr.includes(kw))) {
-            columns.position = index;
-        
+    // ===== 2. ЕСЛИ НЕ НАШЛИ, ИЩЕМ ПО КЛЮЧЕВЫМ СЛОВАМ =====
+    if (columns.coefficient === -1) {
+        for (let col = 0; col < headerCells.length; col++) {
+            const cell = headerCells[col] || '';
+            if (keywords.coefficient.some(kw => cell.includes(kw))) {
+                columns.coefficient = col;
+                log(`📊 Колонка коэффициентов (по ключевым словам): ${col+1} (${String.fromCharCode(65+col)}) - "${cell.trim()}"`);
+                break;
+            }
         }
-        if (columns.code === -1 && keywords.code.some(kw => cellStr.includes(kw))) {
-            columns.code = index;
-      
-        }
-        if (columns.coefficient === -1 && keywords.coefficient.some(kw => cellStr.includes(kw))) {
-            columns.coefficient = index;
-
-        }
-        if (columns.amount === -1 && keywords.amount.some(kw => cellStr.includes(kw))) {
-            columns.amount = index;
-  
-        }
-    });
+    }
     
-
+    // ===== 3. ПОЗИЦИЯ =====
+    for (let col = 0; col < headerCells.length; col++) {
+        const cell = headerCells[col] || '';
+        if (columns.position === -1 && keywords.position.some(kw => cell.includes(kw))) {
+            columns.position = col;
+            log(`📌 Колонка позиции: ${col+1} (${String.fromCharCode(65+col)}) - "${cell.trim()}"`);
+        }
+    }
+    
+    // ===== 4. ШИФР =====
+    for (let col = 0; col < headerCells.length; col++) {
+        const cell = headerCells[col] || '';
+        if (columns.code === -1 && keywords.code.some(kw => cell.includes(kw))) {
+            columns.code = col;
+            log(`🔑 Колонка шифра: ${col+1} (${String.fromCharCode(65+col)}) - "${cell.trim()}"`);
+        }
+    }
+    
+    // ===== 5. СУММА (если не нашли по заголовкам, позже определим по содержимому) =====
+    // Пока оставляем -1, затем вызовем detectAmountColumnUniversal
     
     return columns;
 }
-/**
- * ДИАГНОСТИКА ПЕРВЫХ СТРОК ПОСЛЕ ЗАГОЛОВКА
- * Выводит содержимое первых 10 строк для отладки
- */
-function diagnoseFirstRows(data, startRow, codeCol, positionCol, coeffCol) {
 
-    
-    for (let i = startRow; i < Math.min(startRow + 15, data.length); i++) {
-        const row = data[i];
-        if (!row) {
-
-            continue;
-        }
-        
-        const position = row[positionCol] ? String(row[positionCol]).trim() : '(пусто)';
-        const code = row[codeCol] ? String(row[codeCol]).trim() : '(пусто)';
-        const coeff = row[coeffCol] ? String(row[coeffCol]).trim() : '(пусто)';
-        const name = row[2] ? String(row[2]).trim().substring(0, 40) : '(пусто)';
-
-    }
-    
-
-}
-/**
- * ПОИСК КОЛОНКИ С СУММАМИ
- * Сначала ищет по заголовкам, затем по содержимому
- */
 function detectAmountColumnUniversal(data, headerRows) {
-
+    logSection('ПОИСК КОЛОНКИ СУММ ПО СОДЕРЖИМОМУ');
     
     let foundCol = null;
     
     // Сначала ищем по заголовкам
-  
-    
     for (const headerRowIdx of headerRows) {
         const headerRow = data[headerRowIdx];
         if (!headerRow) continue;
         
         for (let col = 0; col < headerRow.length; col++) {
             const cell = String(headerRow[col] || '').toLowerCase();
-            // Ключевые слова для суммы
             if (cell.includes('всего затрат') || cell === 'всего затрат, руб.' || 
                 cell.includes('итого затрат') || cell.includes('всего затрат, руб') || 
                 cell === 'всего' || cell === 'итого' || cell.includes('сумма')) {
                 foundCol = col;
-                
+                log(`✅ Найдена колонка суммы по заголовку: ${col+1} (${String.fromCharCode(65+col)}) - "${cell}"`);
                 return foundCol;
             }
         }
     }
     
     // Если не нашли по заголовкам, ищем по содержимому
-   
-    
     const startSearchRow = headerRows.length > 0 ? Math.max(...headerRows) + 1 : 27;
+    log(`Поиск по содержимому начиная со строки ${startSearchRow+1}...`);
+    
     const columnSums = {};
     const columnCounts = {};
     
@@ -413,7 +453,6 @@ function detectAmountColumnUniversal(data, headerRows) {
         const row = data[i];
         if (!row) continue;
         
-        // Пропускаем итоговые строки
         const firstCell = row[0] ? String(row[0]).toLowerCase() : '';
         if (firstCell.includes('итого') || firstCell.includes('всего')) continue;
         
@@ -428,16 +467,26 @@ function detectAmountColumnUniversal(data, headerRows) {
         }
     }
     
-
+    // Логируем статистику по колонкам
+    const statsData = [];
     for (let col = 5; col <= 12; col++) {
         const sum = columnSums[col] || 0;
         const count = columnCounts[col] || 0;
         if (count > 0) {
-            
+            statsData.push({
+                колонка: String.fromCharCode(65+col),
+                индекс: col,
+                сумма: sum.toFixed(2),
+                количество: count
+            });
         }
     }
     
-    let bestCol = 9; // колонка J по умолчанию
+    if (statsData.length > 0) {
+        logTable(statsData, ['колонка', 'индекс', 'сумма', 'количество']);
+    }
+    
+    let bestCol = 9;
     let maxSum = 0;
     for (let col = 5; col <= 12; col++) {
         const sum = columnSums[col] || 0;
@@ -448,35 +497,30 @@ function detectAmountColumnUniversal(data, headerRows) {
         }
     }
     
-   
+    log(`✅ Выбрана колонка суммы: ${bestCol+1} (${String.fromCharCode(65+bestCol)}) с суммой ${maxSum.toFixed(2)}`);
     return bestCol;
 }
 
-/**
- * ОПРЕДЕЛЕНИЕ СТРОКИ НАЧАЛА ДАННЫХ
- * Ищет первую строку после заголовка, которая содержит реальные данные (шифр или номер позиции)
- */
 function findDataStartRow(data, headerRows) {
-
+    logSection('ОПРЕДЕЛЕНИЕ СТРОКИ НАЧАЛА ДАННЫХ');
     
     if (!headerRows || headerRows.length === 0) {
-     
+        log('⚠️ Заголовки не найдены → старт со строки 27');
         return 27;
     }
     
     const lastHeaderRow = Math.max(...headerRows);
-   
+    log(`Последняя строка заголовка: ${lastHeaderRow+1}`);
     
-    // Начинаем поиск со следующей строки после заголовка
     let startSearchRow = lastHeaderRow + 1;
-
+    log(`Начало поиска со строки: ${startSearchRow+1}`);
     
     // Пропускаем пустые строки
     let emptySkipped = 0;
     while (startSearchRow < data.length) {
         const row = data[startSearchRow];
         if (!row || row.length === 0 || row.every(cell => !cell || String(cell).trim() === '')) {
-        
+            log(`Строка ${startSearchRow+1} пустая → пропускаем`);
             startSearchRow++;
             emptySkipped++;
             continue;
@@ -485,142 +529,341 @@ function findDataStartRow(data, headerRows) {
     }
     
     if (emptySkipped > 0) {
-     
+        log(`Пропущено ${emptySkipped} пустых строк`);
     }
     
     // Ищем первую строку, которая содержит ШИФР (код расценки)
-    // Это более надёжно, чем поиск номера позиции
+    log('Поиск первой строки с шифром...');
     for (let i = startSearchRow; i < Math.min(startSearchRow + 30, data.length); i++) {
         const row = data[i];
         if (!row) continue;
         
-        // Проверяем колонки B, C, D (индексы 1, 2, 3) на наличие шифра
         for (let col = 1; col <= 4; col++) {
             const cell = row[col];
             if (!cell) continue;
             
             const cellStr = String(cell).trim();
-            // Шифр обычно содержит цифры, точки и дефисы
             if (/^\d+\.\d+/.test(cellStr) || /^\d+-\d+/.test(cellStr)) {
-              
+                log(`✅ Найдена строка с шифром: ${i+1}, колонка ${col+1} (${String.fromCharCode(65+col)}): "${cellStr}"`);
                 return i;
             }
         }
         
-        // Если не нашли шифр, проверяем номер позиции в колонке A
         const positionCell = row[0];
         if (positionCell && isPositionNumber(positionCell)) {
-          
+            log(`✅ Найдена строка с номером позиции: ${i+1}: "${positionCell}"`);
             return i;
         }
     }
     
-    // Если ничего не нашли, возвращаем первую непустую строку после заголовка
-  
+    log(`⚠️ Данные не найдены → старт со строки ${startSearchRow+1}`);
     return startSearchRow;
 }
 
-/**
- * ПРОВЕРКА ЯВЛЯЕТСЯ ЛИ СТРОКА НОМЕРОМ ПОЗИЦИИ
- * Форматы: 1, 2, 3, 1.1, 2.1, 1.1.1
- */
 function isPositionNumber(str) {
     if (!str && str !== 0) return false;
     const trimmed = String(str).trim();
     if (trimmed === '') return false;
     
-    // Номера позиций: только цифры и точки
     const pattern = /^\d+(\.\d+)*$/;
     const result = pattern.test(trimmed);
-    
-    // Дополнительная проверка: номер позиции не должен содержать букв
     const hasLetters = /[а-яА-Яa-zA-Z]/.test(trimmed);
     
-    // Логируем результат для отладки (только первые 10)
     if (result && !hasLetters) {
-
+        log(`[isPositionNumber] ✅ "${trimmed}" → номер позиции`);
     }
     
     return result && !hasLetters;
 }
-/**
- * ПРОВЕРКА ЯВЛЯЕТСЯ ЛИ СТРОКА ЗАГОЛОВКОМ ТАБЛИЦЫ
- */
-function isHeaderRow(str) {
-    if (!str) return false;
-    const lowerStr = String(str).toLowerCase();
-    const headerWords = ['№', 'п/п', 'шифр', 'расценки', 'наименование', 'ед.изм', 'количество', 'цена', 'сумма', 'итого'];
-    return headerWords.some(word => lowerStr.includes(word));
-}
-/**
- * ИСПРАВЛЕННАЯ: проверка на чистый текст
- * Только явные признаки "цены поставщика"
- */
-/**
- * ПРОВЕРКА ЯВЛЯЕТСЯ ЛИ СТРОКА ТЕКСТОВОЙ (ЦЕНА ПОСТАВЩИКА)
- * Только явные маркеры считаются текстом
- */
-/**
- * ПРОВЕРКА ЯВЛЯЕТСЯ ЛИ СТРОКА ТЕКСТОВОЙ (ЦЕНА ПОСТАВЩИКА)
- * Новое правило: всё, что не содержит шифр — это текстовая позиция
- */
+
 function isPureText(str) {
     if (!str || typeof str !== 'string') return false;
     
     const trimmed = str.trim();
     if (trimmed === '') return false;
     
-    // Пытаемся извлечь шифр
     const extracted = extractCodeFromStrings(trimmed);
     
-    // Если шифр найден — это НЕ текстовая позиция
     if (extracted.code) {
         return false;
     }
     
-    // Если шифр не найден — это текстовая позиция (цена поставщика)
     return true;
 }
 
-// ==================== ОСНОВНАЯ ФУНКЦИЯ ПАРСИНГА (ИСПРАВЛЕННАЯ) ====================
+// ==================== ПОИСК КОЭФФИЦИЕНТОВ ====================
+
+function findCoefficientForPosition(data, rowIndex, coeffCol, maxSearchLines = 3) {
+    log(`[findCoeff] Поиск коэффициента для строки ${rowIndex+1}, колонка ${coeffCol+1} (${String.fromCharCode(65+coeffCol)})`);
+    
+    // Проверяем текущую строку
+    const currentRow = data[rowIndex];
+    if (currentRow && currentRow[coeffCol] !== undefined && currentRow[coeffCol] !== null) {
+        const rawValue = String(currentRow[coeffCol]).trim();
+        if (rawValue !== '') {
+            // Очищаем от лишних символов
+            let cleanValue = rawValue;
+            cleanValue = cleanValue.replace(/^[=*\s]+/, ''); // убираем =, *, пробелы в начале
+            cleanValue = cleanValue.replace(/\s/g, '');
+            
+            const parsed = parseFloat(cleanValue.replace(',', '.'));
+            
+            // ✅ ИСПРАВЛЕНО: убрано ограничение < 100
+            if (!isNaN(parsed) && parsed !== 0 && parsed !== 1 && parsed > 0.01) {
+                const rounded = Math.round(parsed * 100) / 100;
+                log(`[findCoeff] ✅ Найден в текущей строке: ${rounded} (raw: "${rawValue}")`);
+                return {
+                    value: rounded,
+                    found: true,
+                    offset: 0,
+                    rowIndex: rowIndex,
+                    rawValue: rawValue
+                };
+            }
+            log(`[findCoeff] Текущая строка: "${rawValue}" → не коэффициент (${parsed})`);
+        }
+    }
+    
+    // Проверяем следующие строки
+    for (let offset = 1; offset <= maxSearchLines; offset++) {
+        const checkRowIdx = rowIndex + offset;
+        if (checkRowIdx >= data.length) break;
+        
+        const checkRow = data[checkRowIdx];
+        if (!checkRow || checkRow.length === 0) continue;
+        
+        // Проверяем, не началась ли новая позиция
+        const checkCodeCell = checkRow[1] ? String(checkRow[1]).trim() : '';
+        if (checkCodeCell !== '') {
+            const checkExtracted = extractCodeFromStrings(checkCodeCell);
+            if (checkExtracted.code || checkExtracted.isTextPosition) {
+                log(`[findCoeff] Достигнут конец позиции на строке ${checkRowIdx+1} (новый шифр/текст)`);
+                break;
+            }
+        }
+        
+        // Проверяем коэффициент
+        if (checkRow[coeffCol] !== undefined && checkRow[coeffCol] !== null) {
+            const rawValue = String(checkRow[coeffCol]).trim();
+            if (rawValue !== '') {
+                // Очищаем от лишних символов
+                let cleanValue = rawValue;
+                cleanValue = cleanValue.replace(/^[=*\s]+/, ''); // убираем =, *, пробелы в начале
+                cleanValue = cleanValue.replace(/\s/g, '');
+                
+                const parsed = parseFloat(cleanValue.replace(',', '.'));
+                
+                // ✅ ИСПРАВЛЕНО: убрано ограничение < 100
+                if (!isNaN(parsed) && parsed !== 0 && parsed !== 1 && parsed > 0.01) {
+                    const rounded = Math.round(parsed * 100) / 100;
+                    log(`[findCoeff] ✅ Найден на ${offset} строк ниже: ${rounded} (raw: "${rawValue}")`);
+                    return {
+                        value: rounded,
+                        found: true,
+                        offset: offset,
+                        rowIndex: checkRowIdx,
+                        rawValue: rawValue
+                    };
+                }
+            }
+        }
+    }
+    
+    log(`[findCoeff] ❌ Коэффициент НЕ НАЙДЕН`);
+    return {
+        value: null,
+        found: false,
+        offset: null,
+        rowIndex: null,
+        rawValue: null
+    };
+}
+
+// ==================== ПОИСК СУММ ====================
+
+function findAmountForPosition(data, rowIndex, amountCol, maxSearchLines = 3) {
+    log(`[findAmount] Поиск суммы для строки ${rowIndex+1}, колонка ${amountCol+1} (${String.fromCharCode(65+amountCol)})`);
+    
+    // Проверяем текущую строку
+    const currentRow = data[rowIndex];
+    if (currentRow && currentRow[amountCol] !== undefined && currentRow[amountCol] !== null) {
+        const rawValue = String(currentRow[amountCol]).trim();
+        if (rawValue !== '') {
+            const parsed = parseNumberWithComma(rawValue);
+            if (parsed !== null && parsed > 0) {
+                log(`[findAmount] ✅ Найдена в текущей строке: ${parsed} (raw: "${rawValue}")`);
+                return {
+                    value: parsed,
+                    found: true,
+                    offset: 0,
+                    rowIndex: rowIndex,
+                    rawValue: rawValue
+                };
+            }
+        }
+    }
+    
+    // Проверяем следующие строки (детали)
+    for (let offset = 1; offset <= maxSearchLines; offset++) {
+        const checkRowIdx = rowIndex + offset;
+        if (checkRowIdx >= data.length) break;
+        
+        const checkRow = data[checkRowIdx];
+        if (!checkRow || checkRow.length === 0) continue;
+        
+        // Проверяем, не началась ли новая позиция
+        const checkCodeCell = checkRow[1] ? String(checkRow[1]).trim() : '';
+        if (checkCodeCell !== '') {
+            const checkExtracted = extractCodeFromStrings(checkCodeCell);
+            if (checkExtracted.code || checkExtracted.isTextPosition) {
+                log(`[findAmount] Достигнут конец позиции на строке ${checkRowIdx+1}`);
+                break;
+            }
+        }
+        
+        // Проверяем сумму
+        if (checkRow[amountCol] !== undefined && checkRow[amountCol] !== null) {
+            const rawValue = String(checkRow[amountCol]).trim();
+            if (rawValue !== '') {
+                const parsed = parseNumberWithComma(rawValue);
+                if (parsed !== null && parsed > 0) {
+                    log(`[findAmount] ✅ Найдена на ${offset} строк ниже: ${parsed} (raw: "${rawValue}")`);
+                    return {
+                        value: parsed,
+                        found: true,
+                        offset: offset,
+                        rowIndex: checkRowIdx,
+                        rawValue: rawValue
+                    };
+                }
+            }
+        }
+    }
+    
+    log(`[findAmount] ❌ Сумма НЕ НАЙДЕНА`);
+    return {
+        value: null,
+        found: false,
+        offset: null,
+        rowIndex: null,
+        rawValue: null
+    };
+}
+
+// ==================== ПОИСК ШИФРОВ ====================
+
+function findCodeForPosition(data, rowIndex, codeCol) {
+    log(`[findCode] Поиск шифра для строки ${rowIndex+1}, колонка ${codeCol+1} (${String.fromCharCode(65+codeCol)})`);
+    
+    const row = data[rowIndex];
+    if (!row) {
+        log(`[findCode] ❌ Строка не существует`);
+        return { code: null, isTextPosition: false, rawValue: null };
+    }
+    
+    const rawValue = row[codeCol] ? String(row[codeCol]).trim() : '';
+    if (rawValue === '') {
+        log(`[findCode] ❌ Пустая ячейка`);
+        return { code: null, isTextPosition: false, rawValue: '' };
+    }
+    
+    log(`[findCode] Обработка: "${rawValue}"`);
+    const result = extractCodeFromStrings(rawValue);
+    
+    if (result.code) {
+        log(`[findCode] ✅ Найден шифр: "${result.code}"`);
+    } else if (result.isTextPosition) {
+        log(`[findCode] 📝 Текстовая позиция: "${rawValue}"`);
+    } else {
+        log(`[findCode] ❌ Шифр не найден`);
+    }
+    
+    return {
+        code: result.code,
+        isTextPosition: result.isTextPosition,
+        comment: result.comment,
+        rawValue: rawValue
+    };
+}
+
+// ==================== ОСНОВНАЯ ФУНКЦИЯ ПАРСИНГА ====================
 
 function parseFullEstimate(fileBuffer) {
+    logSection('НАЧАЛО ПАРСИНГА СМЕТЫ');
+    
     try {
         const workbook = XLSX.read(fileBuffer, { type: 'buffer', cellDates: true });
         const sheet = workbook.Sheets[workbook.SheetNames[0]];
         const data = XLSX.utils.sheet_to_json(sheet, { header: 1, defval: '' });
-
+        
+        log(`📄 Имя листа: ${workbook.SheetNames[0]}`);
+        log(`📊 Всего строк: ${data.length}`);
+        
         // Определяем структуру файла
         const headerRows = findHeaderRows(data);
         const startRow = findDataStartRow(data, headerRows);
         const columns = detectColumnsFromMultiRowHeader(data, headerRows);
         const amountCol = detectAmountColumnUniversal(data, headerRows);
-
+        
         const codeCol = columns.code !== -1 ? columns.code : 1;      // B
         const nameCol = 2;                                            // C
-        const unitCol = 3;                                            // D
-        const quantityCol = 4;                                        // E
-        const priceCol = 5;                                           // F
-        const coeffCol = 6;                                           // G
+        const unitCol = 3;                                           // D
+        const quantityCol = 4;                                       // E
+        const priceCol = 5;                                          // F
+      let coeffCol = columns.coefficient;
+if (coeffCol === -1) {
+    coeffCol = detectCoefficientColumn(data, startRow);
+    log(`📊 Колонка коэффициентов (по содержимому): ${coeffCol+1} (${String.fromCharCode(65+coeffCol)})`);
+} else {
+    log(`📊 Колонка коэффициентов (из заголовков): ${coeffCol+1} (${String.fromCharCode(65+coeffCol)})`);
+} // G
         const positionCol = columns.position !== -1 ? columns.position : 0; // A
-
-        // ==================== СБОР ПОЗИЦИЙ ====================
+        
+        logSection('ИТОГОВАЯ СТРУКТУРА КОЛОНОК');
+        log(`📌 Позиция: колонка ${positionCol+1} (${String.fromCharCode(65+positionCol)})`);
+        log(`🔑 Шифр: колонка ${codeCol+1} (${String.fromCharCode(65+codeCol)})`);
+        log(`📊 Коэффициент: колонка ${coeffCol+1} (${String.fromCharCode(65+coeffCol)})`);
+        log(`💰 Сумма: колонка ${amountCol+1} (${String.fromCharCode(65+amountCol)})`);
+        log(`📝 Наименование: колонка ${nameCol+1} (${String.fromCharCode(65+nameCol)})`);
+        log(`📦 Ед.изм: колонка ${unitCol+1} (${String.fromCharCode(65+unitCol)})`);
+        log(`🔢 Количество: колонка ${quantityCol+1} (${String.fromCharCode(65+quantityCol)})`);
+        log(`💲 Цена: колонка ${priceCol+1} (${String.fromCharCode(65+priceCol)})`);
+        log(`▶️ Начало данных: строка ${startRow+1}`);
+        
+        // ==================== СБОР ПОЗИЦИЙ С ДЕТАЛЬНЫМ ЛОГИРОВАНИЕМ ====================
+        logSection('СБОР ПОЗИЦИЙ');
+        
         const positions = [];
         let i = startRow;
         let positionCounter = 0;
         let skippedZeroSum = 0;
-
+        let coeffFoundCount = 0;
+        let coeffNotFoundCount = 0;
+        let amountFoundCount = 0;
+        let amountNotFoundCount = 0;
+        
         while (i < data.length) {
             const row = data[i];
             if (!row || row.length === 0) { 
+                log(`Строка ${i+1}: пустая → пропускаем`);
                 i++; 
                 continue; 
             }
-
+            
             const codeRaw = row[codeCol] ? String(row[codeCol]).trim() : '';
+            const firstCell = row[0] ? String(row[0]).toLowerCase() : '';
+            
+            // Проверяем конец документа
+            if (firstCell.includes('составил') || firstCell.includes('проверил') ||
+                firstCell.includes('начальник') || firstCell.includes('главный инженер') ||
+                firstCell.includes('руководитель')) {
+                log(`Строка ${i+1}: достигнут конец документа ("${firstCell}") → завершаем`);
+                break;
+            }
             
             // Пропускаем пустые строки
             if (codeRaw === '') { 
+                log(`Строка ${i+1}: пустой шифр → пропускаем`);
                 i++; 
                 continue; 
             }
@@ -629,95 +872,78 @@ function parseFullEstimate(fileBuffer) {
             const codeLower = codeRaw.toLowerCase();
             if (codeLower.includes('шифр') || codeLower.includes('расценки') || 
                 codeLower.includes('наименование') || codeLower.includes('ед.изм')) {
+                log(`Строка ${i+1}: строка-заголовок → пропускаем`);
                 i++;
                 continue;
             }
-
-            // Проверяем конец документа
-            const firstCell = row[0] ? String(row[0]).toLowerCase() : '';
-            if (firstCell.includes('составил') || firstCell.includes('проверил') ||
-                firstCell.includes('начальник') || firstCell.includes('главный инженер') ||
-                firstCell.includes('руководитель')) {
-                break;
-            }
-
+            
             positionCounter++;
-
-            // Получаем номер позиции
+            log('');
+            log(`📌 ПОЗИЦИЯ #${positionCounter} (строка ${i+1})`);
+            log(`  Шифр ячейка: "${codeRaw}"`);
+            
+            // ========== ПОИСК ШИФРА ==========
+            const codeResult = findCodeForPosition(data, i, codeCol);
+            
+            // ========== ПОИСК НОМЕРА ПОЗИЦИИ ==========
             const positionValue = row[positionCol] ? String(row[positionCol]).trim() : '';
             const hasPositionNumber = positionValue && isPositionNumber(positionValue);
             const positionNumber = hasPositionNumber ? positionValue : String(positionCounter);
-
-            // Извлекаем код
-            const { code: extractedCode, comment: codeComment } = extractCodeFromStrings(codeRaw);
-            const isTextPos = !extractedCode && isPureText(codeRaw);
+            log(`  Номер позиции: "${positionNumber}" (${hasPositionNumber ? 'из ячейки' : 'автонумерация'})`);
             
-            // Поиск коэффициента
-            let coeffValue = null;
-            const MAX_COEFF_SEARCH = 3;
-            
-            for (let offset = 0; offset < MAX_COEFF_SEARCH; offset++) {
-                const checkRowIdx = i + offset;
-                
-                if (checkRowIdx >= data.length) break;
-                
-                const checkRow = data[checkRowIdx];
-                if (!checkRow || checkRow.length === 0) continue;
-                
-                // Для offset > 0 проверяем границы интервала
-                if (offset > 0) {
-                    const checkCodeRaw = checkRow[codeCol] ? String(checkRow[codeCol]).trim() : '';
-                    
-                    if (checkCodeRaw !== '') {
-                        const checkExtracted = extractCodeFromStrings(checkCodeRaw);
-                        
-                        if (checkExtracted.code && checkExtracted.code !== extractedCode) break;
-                        if (checkExtracted.isTextPosition) break;
-                    }
-                }
-                
-                // Проверяем коэффициент
-                const coeffCellRaw = checkRow[coeffCol];
-                
-                if (coeffCellRaw !== undefined && coeffCellRaw !== null && String(coeffCellRaw).trim() !== '') {
-                    const parsed = parseNumberWithComma(coeffCellRaw);
-                    
-                    if (parsed !== null && parsed !== 0 && parsed !== 1 && parsed > 0.01 && parsed < 100) {
-                        coeffValue = parsed;
-                        break;
-                    }
-                }
+            // ========== ПОИСК КОЭФФИЦИЕНТА ==========
+            const coeffResult = findCoefficientForPosition(data, i, coeffCol);
+            if (coeffResult.found) {
+                coeffFoundCount++;
+                log(`  ✅ Коэффициент: ${coeffResult.value} (найдено в строке ${coeffResult.rowIndex+1})`);
+            } else {
+                coeffNotFoundCount++;
+                log(`  ❌ Коэффициент: не найден`);
             }
-
-            // Нормализация коэффициента
-            const finalCoeff = (coeffValue !== null && coeffValue !== 0 && coeffValue !== 1) 
-                ? Math.round(coeffValue * 100) / 100 
-                : null;
-
-            // ========== СБОР ДЕТАЛЕЙ (ЗП, ЭМ, МР, НР, СП) ==========
+            
+            // ========== ПОИСК СУММЫ ==========
+            const amountResult = findAmountForPosition(data, i, amountCol);
+            if (amountResult.found) {
+                amountFoundCount++;
+                log(`  ✅ Сумма: ${amountResult.value} (найдена в строке ${amountResult.rowIndex+1})`);
+            } else {
+                amountNotFoundCount++;
+                log(`  ❌ Сумма: не найдена`);
+            }
+            
+            // ========== СБОР ДЕТАЛЕЙ ==========
             let details = [];
             let j = i + 1;
+            log(`  Поиск деталей начиная со строки ${j+1}...`);
             
             while (j < data.length) {
                 const nextRow = data[j];
                 if (!nextRow) break;
-
+                
                 const nextCodeRaw = nextRow[codeCol] ? String(nextRow[codeCol]).trim() : '';
                 const nextPositionVal = nextRow[positionCol] ? String(nextRow[positionCol]).trim() : '';
                 const nextExtracted = extractCodeFromStrings(nextCodeRaw).code;
                 
                 // Условия завершения позиции
-                if (nextPositionVal && isPositionNumber(nextPositionVal)) break;
-                if (nextExtracted && nextExtracted !== extractedCode) break;
-                if (isPureText(nextCodeRaw)) break;
-
+                if (nextPositionVal && isPositionNumber(nextPositionVal)) {
+                    log(`  Детали завершены: найдена новая позиция в строке ${j+1}`);
+                    break;
+                }
+                if (nextExtracted && nextExtracted !== codeResult.code) {
+                    log(`  Детали завершены: найден новый шифр в строке ${j+1}: "${nextExtracted}"`);
+                    break;
+                }
+                if (isPureText(nextCodeRaw)) {
+                    log(`  Детали завершены: найдена текстовая строка в строке ${j+1}`);
+                    break;
+                }
+                
                 const detailName = nextRow[nameCol] ? String(nextRow[nameCol]).trim() : '';
                 if (detailName === '') { 
                     j++; 
                     continue; 
                 }
                 
-                // Проверяем, является ли строка детальной
                 const detailNameLower = detailName.toLowerCase();
                 const isDetail = detailNameLower === 'зп' || detailNameLower === 'эм' || 
                                 detailNameLower === 'мр' || detailNameLower === 'нр' || 
@@ -730,12 +956,14 @@ function parseFullEstimate(fileBuffer) {
                     j++;
                     continue;
                 }
-
+                
                 const detailAmount = parseNumber(nextRow[amountCol]);
                 const detailQuantity = parseNumber(nextRow[quantityCol]);
                 const detailPrice = parseNumber(nextRow[priceCol]);
                 const detailUnit = nextRow[unitCol] ? String(nextRow[unitCol]).trim() : '';
-
+                
+                log(`    Деталь: ${detailName} = ${detailAmount} (строка ${j+1})`);
+                
                 details.push({
                     type: detailName,
                     amount: detailAmount,
@@ -746,39 +974,42 @@ function parseFullEstimate(fileBuffer) {
                 });
                 j++;
             }
-
+            
             // Основные данные позиции
             const name = row[nameCol] ? String(row[nameCol]).trim() : '';
             const unit = row[unitCol] ? String(row[unitCol]).trim() : '';
             const quantity = parseNumber(row[quantityCol]);
             const price = parseNumber(row[priceCol]);
-
+            
             const amountFromRow = parseNumber(row[amountCol]);
             const sumDetails = details.reduce((s, d) => s + d.amount, 0);
             const totalAmount = amountFromRow + sumDetails;
-
+            
             // Пропускаем позиции с нулевой суммой
             if (totalAmount === 0) {
+                log(`  ⚠️ Позиция пропущена: сумма = 0`);
                 skippedZeroSum++;
                 i = j;
                 continue;
             }
-
+            
             const volume = calculateVolume(quantity, unit);
             const formattedVolume = formatVolume(volume, unit);
-
+            
             const mrDetails = details.filter(d => isMR(d.type));
             const mrTotalAmount = mrDetails.reduce((s, d) => s + d.amount, 0);
-
+            
+            log(`  📊 ИТОГО: сумма = ${totalAmount.toFixed(2)}, МР = ${mrTotalAmount.toFixed(2)}`);
+            
             positions.push({
                 positionNumber: positionNumber,
                 code: codeRaw,
-                extractedCode: extractedCode,
+                extractedCode: codeResult.code,
                 name: name,
                 unit: unit,
                 quantity: quantity,
                 price: price,
-                coefficient: finalCoeff,
+                coefficient: coeffResult.found ? coeffResult.value : null,
                 volume: volume,
                 formattedVolume: formattedVolume,
                 totalAmount: totalAmount,
@@ -787,30 +1018,44 @@ function parseFullEstimate(fileBuffer) {
                 mrDetails: mrDetails,
                 mrTotalAmount: mrTotalAmount,
                 sumAllDetails: sumDetails,
-                isTextPosition: isTextPos,
+                isTextPosition: codeResult.isTextPosition,
                 hasDetails: details.length > 0,
                 positionName: name,
                 fileName: null,
                 rowNumber: i + 1
             });
-
+            
             i = j;
         }
-
-        // ==================== РАСЧЁТ ИТОГОВ ПО СУММЕ ПОЗИЦИЙ + НДС ====================
+        
+        // ==================== СТАТИСТИКА ====================
+        logSection('СТАТИСТИКА ПАРСИНГА');
+        log(`📊 Всего позиций: ${positions.length}`);
+        log(`📊 Пропущено (нулевая сумма): ${skippedZeroSum}`);
+        log(`📊 Коэффициенты: найдено ${coeffFoundCount}, не найдено ${coeffNotFoundCount}`);
+        log(`📊 Суммы: найдено ${amountFoundCount}, не найдено ${amountNotFoundCount}`);
+        log(`📊 Текстовые позиции: ${positions.filter(p => p.isTextPosition).length}`);
+        log(`📊 Всего деталей: ${positions.reduce((s, p) => s + p.details.length, 0)}`);
+        log(`📊 МР деталей: ${positions.reduce((s, p) => s + p.mrDetails.length, 0)}`);
+        
+        // ==================== РАСЧЁТ ИТОГОВ ====================
         const totalFullAmount = positions.reduce((s, p) => s + p.totalAmount, 0);
         const totalMrAmount = positions.reduce((s, p) => s + p.mrTotalAmount, 0);
         
-        // Расчёт НДС 22%
         const ndsRate = 0.22;
         const ndsAmount = totalFullAmount * ndsRate;
         const totalWithNds = totalFullAmount + ndsAmount;
-
+        
+        logSection('ИТОГОВЫЕ СУММЫ');
+        log(`💰 Общая сумма: ${totalFullAmount.toFixed(2)}`);
+        log(`💰 Сумма МР: ${totalMrAmount.toFixed(2)}`);
+        log(`💰 НДС (22%): ${ndsAmount.toFixed(2)}`);
+        log(`💰 Итого с НДС: ${totalWithNds.toFixed(2)}`);
+        
         return {
             success: true,
             estimateName: workbook.SheetNames[0],
             
-            // Итоговые суммы
             totalAmount: totalFullAmount,
             totalAmountFormatted: totalFullAmount.toLocaleString('ru-RU', {minimumFractionDigits: 2, maximumFractionDigits: 2}),
             ndsAmount: ndsAmount,
@@ -830,11 +1075,17 @@ function parseFullEstimate(fileBuffer) {
                 totalMrRows: positions.reduce((s, p) => s + p.mrDetails.length, 0),
                 ndsAmount: ndsAmount,
                 totalWithNds: totalWithNds,
-                ndsRate: ndsRate
+                ndsRate: ndsRate,
+                coeffFound: coeffFoundCount,
+                coeffNotFound: coeffNotFoundCount,
+                amountFound: amountFoundCount,
+                amountNotFound: amountNotFoundCount
             }
         };
+        
     } catch (error) {
-        console.error(`Ошибка парсинга:`, error);
+        log(`❌ ОШИБКА ПАРСИНГА: ${error.message}`);
+        console.error(error);
         return {
             success: false,
             error: error.message,
@@ -856,8 +1107,10 @@ function parseFullEstimate(fileBuffer) {
  * Упрощённый интерфейс для analyze.js
  */
 function parseEstimate(fileBuffer, originalName) {
+    logSection(`ПАРСИНГ ФАЙЛА: ${originalName || 'без имени'}`);
+    
     const result = parseFullEstimate(fileBuffer);
-   
+    
     if (!result.success) {
         return {
             success: false,
@@ -869,8 +1122,7 @@ function parseEstimate(fileBuffer, originalName) {
             detectedColumns: { position: 0, code: 1, amount: 9, coefficient: 6 }
         };
     }
-
-    // Фильтруем позиции с нулевой суммой (дополнительная страховка)
+    
     const items = result.positions
         .filter(pos => pos.totalAmount !== 0)
         .map(pos => ({
@@ -890,10 +1142,9 @@ function parseEstimate(fileBuffer, originalName) {
             price: pos.price,
             rowNumber: pos.rowNumber
         }));
-
-    // Пересчитываем общую сумму с учётом фильтрации
+    
     const filteredTotalAmount = items.reduce((sum, item) => sum + item.totalAmount, 0);
-
+    
     return {
         success: true,
         items: items,
@@ -905,7 +1156,9 @@ function parseEstimate(fileBuffer, originalName) {
 }
 
 function buildCoefficientIndex(data, coeffCol) {
+    logSection('ПОСТРОЕНИЕ ИНДЕКСА КОЭФФИЦИЕНТОВ');
     const coefficientIndex = new Map();
+    let foundCount = 0;
     
     for (let i = 0; i < data.length; i++) {
         const row = data[i];
@@ -914,14 +1167,20 @@ function buildCoefficientIndex(data, coeffCol) {
         const coeffVal = parseNumberWithComma(row[coeffCol]);
         if (coeffVal !== null && coeffVal !== 0 && coeffVal !== 1) {
             coefficientIndex.set(i, coeffVal);
+            foundCount++;
+            if (foundCount <= 10) {
+                log(`Коэффициент на строке ${i+1}: ${coeffVal}`);
+            }
         }
     }
     
+    log(`Всего найдено коэффициентов: ${foundCount}`);
     return coefficientIndex;
 }
 
 function findCoefficientFromIndex(coefficientIndex, startRow, maxLinesDown) {
     if (coefficientIndex.has(startRow)) {
+        log(`[findCoeffIdx] Коэффициент в текущей строке: ${coefficientIndex.get(startRow)}`);
         return {
             value: coefficientIndex.get(startRow),
             found: true,
@@ -932,6 +1191,7 @@ function findCoefficientFromIndex(coefficientIndex, startRow, maxLinesDown) {
     for (let offset = 1; offset <= maxLinesDown; offset++) {
         const checkRow = startRow + offset;
         if (coefficientIndex.has(checkRow)) {
+            log(`[findCoeffIdx] Коэффициент на ${offset} строк ниже: ${coefficientIndex.get(checkRow)}`);
             return {
                 value: coefficientIndex.get(checkRow),
                 found: true,
@@ -940,6 +1200,7 @@ function findCoefficientFromIndex(coefficientIndex, startRow, maxLinesDown) {
         }
     }
     
+    log(`[findCoeffIdx] Коэффициент не найден в пределах ${maxLinesDown} строк`);
     return {
         value: null,
         found: false,
@@ -947,20 +1208,13 @@ function findCoefficientFromIndex(coefficientIndex, startRow, maxLinesDown) {
     };
 }
 
-/**
- * ПОИСК КОЛОНКИ С НОМЕРАМИ ПОЗИЦИЙ
- * Проверяет колонки A, B, C на наличие номеров позиций
- */
 function detectPositionColumn(data, startRow) {
-
+    logSection('ПОИСК КОЛОНКИ ПОЗИЦИЙ');
     
-    // Проверяем первые 20 строк данных
     for (let i = startRow; i < Math.min(startRow + 20, data.length); i++) {
         const row = data[i];
         if (!row) continue;
-
         
-        // Проверяем колонки A, B, C (индексы 0, 1, 2)
         for (let col = 0; col <= 3; col++) {
             const cell = row[col];
             if (!cell) continue;
@@ -968,102 +1222,73 @@ function detectPositionColumn(data, startRow) {
             const cellStr = String(cell).trim();
             const isPosition = isPositionNumber(cellStr);
             
-          
-            
-            // Номер позиции - это число, часто с точкой (1, 2, 3 или 1.1, 2.1)
             if (isPosition) {
-                // Дополнительная проверка: номер позиции обычно не содержит букв
                 if (!/[а-яА-Я]/.test(cellStr)) {
-                   
+                    log(`✅ Колонка позиций: ${col+1} (${String.fromCharCode(65+col)})`);
                     return col;
                 }
             }
         }
     }
     
-
+    log(`⚠️ Колонка позиций не найдена → используется колонка 1 (A)`);
     return 0;
 }
 
-/**
- * ПОИСК КОЛОНКИ С ШИФРАМИ РАСЦЕНОК
- * Проверяет колонки B, C, D, E на наличие шифров (цифры с точками/дефисами)
- */
 function detectCodeColumn(data, startRow) {
-
+    logSection('ПОИСК КОЛОНКИ ШИФРОВ');
     
     let foundCol = null;
-    let foundRow = null;
-    let foundCode = null;
     
-    // Проверяем первые 30 строк данных
     for (let i = startRow; i < Math.min(startRow + 30, data.length); i++) {
         const row = data[i];
         if (!row) continue;
         
-        // Проверяем колонки B, C, D, E (индексы 1, 2, 3, 4)
         for (let col = 1; col <= 4; col++) {
             const cell = row[col];
             if (!cell) continue;
             
             const cellStr = String(cell).trim();
-            // Шифр расценки: цифры, точки, дефисы, часто с префиксом
             const isCode = /^\d+\.\d+/.test(cellStr) || /^\d+-\d+/.test(cellStr);
             
             if (isCode && cellStr.length >= 5) {
                 foundCol = col;
-                foundRow = i;
-                foundCode = cellStr;
-                break;
+                log(`✅ Колонка шифров: ${col+1} (${String.fromCharCode(65+col)}) - пример: "${cellStr}"`);
+                return foundCol;
             }
         }
-        
-        if (foundCol !== null) break;
     }
     
-    if (foundCol !== null) {
-      
-        return foundCol;
-    }
-    
-
+    log(`⚠️ Колонка шифров не найдена → используется колонка 2 (B)`);
     return 1;
 }
 
-/**
- * ПОИСК КОЛОНКИ С КОЭФФИЦИЕНТАМИ
- * Сначала ищет по заголовкам, затем по содержимому
- */
 function detectCoefficientColumn(data, startRow) {
-
+    logSection('ПОИСК КОЛОНКИ КОЭФФИЦИЕНТОВ');
     
     const coeffKeywords = ['поправоч', 'коэфф', 'коэффициент', 'coeff', 'k', 'зимн', 'удорож', 'пересчет'];
     
-    // Сначала ищем по заголовкам в первых 30 строках
-    
-    
+    // Сначала ищем по заголовкам
     for (let i = 0; i < Math.min(30, data.length); i++) {
         const row = data[i];
         if (!row) continue;
         for (let col = 0; col < row.length; col++) {
             const cell = String(row[col] || '').toLowerCase();
-            // Проверяем на точное совпадение
             if (cell.includes('попра-вочные') || cell.includes('поправочные')) {
-  ;
+                log(`✅ Колонка коэффициентов по заголовку: ${col+1} (${String.fromCharCode(65+col)})`);
                 return col;
             }
             for (const kw of coeffKeywords) {
                 if (cell.includes(kw)) {
-                   
+                    log(`✅ Колонка коэффициентов по заголовку: ${col+1} (${String.fromCharCode(65+col)}) - "${kw}"`);
                     return col;
                 }
             }
         }
     }
     
- 
-    
-    for (let col = 6; col <= 9; col++) { // колонки G, H, I, J
+    // Ищем по содержимому
+    for (let col = 6; col <= 9; col++) {
         let coeffCount = 0;
         let coeffValues = [];
         
@@ -1078,19 +1303,22 @@ function detectCoefficientColumn(data, startRow) {
         }
         
         if (coeffCount >= 3) {
-
+            log(`✅ Колонка коэффициентов по содержимому: ${col+1} (${String.fromCharCode(65+col)}) - найдено ${coeffCount} значений`);
             return col;
         }
     }
     
- 
+    log(`⚠️ Колонка коэффициентов не найдена → используется колонка 7 (G)`);
     return 6;
 }
 
 function extractTotalAmount(data, amountCol) {
+    logSection('ИЗВЛЕЧЕНИЕ ИТОГОВОЙ СУММЫ');
+    
     let totalAmount = 0;
     let foundRow = null;
     const totalKeywords = ['итого', 'всего', 'всего по смете', 'всего с ндс'];
+    
     for (let i = data.length - 1; i >= 0; i--) {
         const row = data[i];
         if (!row) continue;
@@ -1100,17 +1328,21 @@ function extractTotalAmount(data, amountCol) {
             if (amount !== null && amount > 0) {
                 totalAmount = amount;
                 foundRow = i + 1;
+                log(`✅ Итоговая сумма: ${totalAmount} (строка ${foundRow})`);
                 break;
             }
         }
     }
+    
     if (totalAmount === 0 && data.length > 0) {
         const lastRow = data[data.length - 1];
         if (lastRow && lastRow[amountCol]) {
             totalAmount = parseNumberWithComma(lastRow[amountCol]);
             foundRow = data.length;
+            log(`ℹ️ Итоговая сумма из последней строки: ${totalAmount}`);
         }
     }
+    
     return { totalAmount, foundRow };
 }
 
@@ -1123,37 +1355,7 @@ function formatNumber(num) {
     if (num === null || num === undefined) return '';
     return num.toLocaleString('ru-RU', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 }
-// ТЕСТЫ ДЛЯ ПРОВЕРКИ
-const testCases = [
-    // ✅ ДОЛЖНО НАЙТИ КОД:
-    { input: "1.49-9201-1-3/1 Устройство фундаментов", expected: { code: "1.49-9201-1-3/1", isTextPosition: false } },
-    { input: "1.49-9201-1 Устройство фундаментов", expected: { code: "1.49-9201-1", isTextPosition: false } },
-    { input: "ФЕР 1.49-9201-1-3/1 Устройство", expected: { code: "1.49-9201-1-3/1", isTextPosition: false } },
-    { input: "ГЭСН 1.49-9201-1 Монтаж", expected: { code: "1.49-9201-1", isTextPosition: false } },
-    { input: "1.49-9201-1-3/1", expected: { code: "1.49-9201-1-3/1", isTextPosition: false } },
-    
-    // ❌ ДОЛЖНО БЫТЬ ТЕКСТОМ (цена поставщика):
-    { input: "Цена поставщика: труба 100х50", expected: { code: null, isTextPosition: true } },
-    { input: "Материал по цене поставщика", expected: { code: null, isTextPosition: true } },
-    { input: "12345 какой-то текст", expected: { code: null, isTextPosition: true } },
-    { input: "Ссылка на приложение 5", expected: { code: null, isTextPosition: true } },
-    { input: "Письмо Минстроя №123", expected: { code: null, isTextPosition: true } },
-    { input: "08.01-01-01-01 старый формат", expected: { code: null, isTextPosition: true } },  // старый формат!
-    { input: "8-01-001-01 другой формат", expected: { code: null, isTextPosition: true } },      // другой формат!
-    { input: "Просто текст без шифра", expected: { code: null, isTextPosition: true } },
-];
 
-// Запуск тестов
-testCases.forEach((test, index) => {
-    const result = extractCodeFromStrings(test.input);
-    const passed = result.code === test.expected.code && 
-                   result.isTextPosition === test.expected.isTextPosition;
-    
-
-    if (!passed) {
-     
-    }
-});
 // ==================== ЭКСПОРТ ====================
 module.exports = {
     parseFullEstimate,
@@ -1178,5 +1380,11 @@ module.exports = {
     detectCoefficientColumn,
     extractTotalAmount,
     formatNumber,
-    normalizePositionNumber    
+    normalizePositionNumber,
+    findCoefficientForPosition,
+    findAmountForPosition,
+    findCodeForPosition,
+    log,
+    logSection,
+    logTable
 };

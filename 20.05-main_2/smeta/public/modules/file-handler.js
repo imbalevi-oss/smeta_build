@@ -32,10 +32,10 @@ export function updateFileDisplay() {
 }
 
 export function resetFile() {
-    updateState('currentFile', null);
+      updateState('estimateFiles', []); // было updateState('currentFile', null)
     const fileInput = document.getElementById('fileInput');
     if (fileInput) fileInput.value = '';
-    updateFileDisplay();
+    updateEstimateFileDisplay();
     
     const resultsEl = document.getElementById('results');
     const emptyEl = document.getElementById('emptyState');
@@ -74,7 +74,60 @@ function updateKs2Button() {
     const btn = document.getElementById('analyzeKs2Btn');
     if (btn) btn.disabled = !AppState.ks2Files || AppState.ks2Files.length === 0;
 }
+export function updateEstimateFileDisplay() {
+    const dropText = document.getElementById('dropText');
+    const uploadCard = document.getElementById('dropArea');
+    const fileList = document.getElementById('estimateFileList');
+    
+    const hasFiles = AppState.estimateFiles && AppState.estimateFiles.length > 0;
+    
+    if (hasFiles) {
+        if (dropText) {
+            dropText.innerHTML = `<i class="fas fa-check-circle" style="color:#10b981;"></i> Выбрано файлов: ${AppState.estimateFiles.length}`;
+        }
+        if (uploadCard) {
+            uploadCard.style.borderColor = '#10b981';
+            uploadCard.style.background = '#f0fdf4';
+        }
+        
+        // Отображаем список файлов
+        if (fileList) {
+            fileList.innerHTML = AppState.estimateFiles.map((file, idx) => `
+                <div class="ks2-file-item" data-idx="${idx}">
+                    <i class="fas fa-file-excel"></i>
+                    <span class="ks2-file-name" title="${escapeHtml(file.name)}">${escapeHtml(file.name)}</span>
+                    <button class="ks2-file-remove" data-idx="${idx}"><i class="fas fa-times"></i></button>
+                </div>
+            `).join('');
+            
+            // Обработчики удаления
+            document.querySelectorAll('#estimateFileList .ks2-file-remove').forEach(btn => {
+                btn.addEventListener('click', (e) => {
+                    e.stopPropagation();
+                    const idx = parseInt(btn.dataset.idx);
+                    removeEstimateFile(idx);
+                });
+            });
+        }
+    } else {
+        if (dropText) dropText.innerHTML = 'Перетащите файлы сметы сюда';
+        if (uploadCard) {
+            uploadCard.style.borderColor = '#e5e7eb';
+            uploadCard.style.background = 'white';
+        }
+        if (fileList) fileList.innerHTML = '';
+    }
+    
+    updateEstimateButton();
+}
 
+// НОВАЯ ФУНКЦИЯ: удаление файла из списка
+function removeEstimateFile(idx) {
+    const newFiles = [...AppState.estimateFiles];
+    newFiles.splice(idx, 1);
+    updateState('estimateFiles', newFiles);
+    updateEstimateFileDisplay();
+}
 export function updateKs2Display() {
     const ks2DropText = document.getElementById('ks2DropText');
     const ks2Card = document.getElementById('ks2Area');
@@ -144,3 +197,4 @@ export function resetWorkspace() {
     const summaryContainer = document.getElementById('reasonsSummary');
     if (summaryContainer) summaryContainer.classList.add('hidden');
 }
+

@@ -265,7 +265,7 @@ function groupDetailsByType(details) {
 }
 
 // Рендеринг блока деталей для позиции
-function renderDetailsBlock(details, totalAmount, idx) {
+function renderDetailsBlock(details, totalAmount, idx, colspan = 6) {
     if (!details || details.length === 0) return '';
     
     const groups = groupDetailsByType(details);
@@ -301,7 +301,7 @@ function renderDetailsBlock(details, totalAmount, idx) {
 
     return `
         <tr id="details-row-${idx}" style="display:none; background:#f8fafc;">
-            <td colspan="6" style="padding:0;">
+            <td colspan="${colspan}" style="padding:0;">
                 <div style="margin:8px 12px 12px 50px; background:#ffffff; border-radius:12px; overflow:hidden; border:1px solid #eef2f6;">
                     <div style="background:#f1f5f9; padding:10px 16px; font-weight:600; font-size:13px; border-bottom:1px solid #e2e8f0;">
                         <i class="fas fa-list-ul" style="margin-right:8px; color:#667eea;"></i> 
@@ -327,6 +327,8 @@ function renderDetailsBlock(details, totalAmount, idx) {
 
 // public/modules/results-renderer.js
 
+// modules/results-renderer.js
+
 export function renderUnifiedTable(positions) {
     showEstimateResultsView();
     const tableBody = document.getElementById('estimateTableBody');
@@ -335,8 +337,17 @@ export function renderUnifiedTable(positions) {
     const safePositions = safeArray(positions);
     
     if (safePositions.length === 0) {
-        tableBody.innerHTML = '<tr><td colspan="6" style="text-align:center;padding:60px;color:#9ca3af;">✅ Проблемные позиции не найдены</td></tr>';
+        tableBody.innerHTML = '<tr><td colspan="7" style="text-align:center;padding:60px;color:#9ca3af;">✅ Проблемные позиции не найдены</td></tr>';
         return;
+    }
+    
+    // Проверяем, есть ли у позиций поле fileName
+    const hasFileNames = safePositions.some(p => p.fileName);
+    
+    // Показываем/скрываем колонку "Файл"
+    const fileNameHeader = document.getElementById('fileNameHeader');
+    if (fileNameHeader) {
+        fileNameHeader.style.display = hasFileNames ? 'table-cell' : 'none';
     }
     
     let html = '';
@@ -345,32 +356,41 @@ export function renderUnifiedTable(positions) {
         const pos = safePositions[idx];
         if (!pos) continue;
         
-        const totalCost = safeNumber(pos.total_amount || pos.totalAmount, 0);
+        // ✅ ИСПРАВЛЕНО: positionNumber теперь правильно определяется
         const positionNumber = pos.positionNumber || (idx + 1);
         const code = pos.code || '—';
-        
-        // ИСПРАВЛЕНИЕ: используем name (из сметы) вместо description (из БД)
-    const name = safeString(pos.name || pos.original_name || pos.position_name || pos.description || pos.code, '').substring(0, 100);
-        
+        const totalCost = safeNumber(pos.total_amount || pos.totalAmount, 0);
         const totalFormatted = totalCost.toLocaleString('ru-RU', { 
             minimumFractionDigits: 2, 
             maximumFractionDigits: 2 
         });
+        
+        // Имя из разных полей
+        const name = safeString(pos.name || pos.original_name || pos.position_name || pos.description || pos.code, '').substring(0, 100);
         
         let statusHtml = '';
         let reasonText = '';
         
         if (pos.isText || pos.isTextPosition) {
             statusHtml = '<span class="badge badge-warning">📝 Цена поставщика</span>';
-            reasonText = pos.description || 'Текстовая строка, требуется проверка';
+            
+            const nameForCheck = pos.name || pos.original_name || '';
+            const hasEquivalent = nameForCheck.toLowerCase().includes('или эквивалент');
+            let baseReason = pos.description || 'Текстовая строка, требуется проверка';
+            
+            if (!hasEquivalent && !baseReason.includes('44-ФЗ')) {
+                reasonText = baseReason + ' ⚠️ Отсутствует указание "или эквивалент" (ч.1 ст.33 44-ФЗ)';
+            } else {
+                reasonText = baseReason;
+            }
         } else if (pos.status === 'Нельзя применять' || pos.isRestoration) {
             statusHtml = '<span class="badge badge-danger">❌ Нельзя применять</span>';
             reasonText = pos.description || 'Код запрещён к применению';
         } else if (pos.coefficientMatch === false) {
-            statusHtml = '<span class="badge badge-warning">Обартите внимаение</span>';
+            statusHtml = '<span class="badge badge-warning">⚠️ Обратите внимание</span>';
             reasonText = pos.description || `Коэффициент ${pos.actualCoefficient} превышает норму`;
         } else if (pos.status === 'Обратите внимание') {
-            statusHtml = '<span class="badge badge-warning">Обартите внимаение</span>';
+            statusHtml = '<span class="badge badge-warning">⚠️ Обратите внимание</span>';
             reasonText = pos.description || 'Требуется проверка';
         } else if (pos.status === 'НЕ НАЙДЕН' || pos.found === false) {
             statusHtml = '<span class="badge badge-danger">❌ Не найден</span>';
@@ -380,37 +400,43 @@ export function renderUnifiedTable(positions) {
             reasonText = pos.description || '';
         }
         
+        // Колонка с именем файла
+        let fileNameCell = '';
+        if (hasFileNames && pos.fileName) {
+            fileNameCell = `<td style="padding:12px; font-size:12px; color:#6b7280;">${escapeHtml(pos.fileName)}</td>`;
+        }
+        
         html += `
             <tr class="position-row" data-idx="${idx}" style="cursor:pointer;">
-                <td style="padding:12px; vertical-align:middle;">
+                <td style="padding:12px; vertical-align:middle; white-space:nowrap;">
                     ${pos.hasDetails ? `<i class="fas fa-chevron-right toggle-icon" id="toggle-icon-${idx}" style="margin-right:8px;"></i>` : ''}
                     <span class="position-badge">${escapeHtml(String(positionNumber))}</span>
                 </td>
-                <td style="padding:12px; font-family:monospace;">${escapeHtml(code)}</td>
+                ${hasFileNames ? fileNameCell : ''}
+                <td style="padding:12px; font-family:monospace; word-break:break-all;">${escapeHtml(code)}</td>
                 <td style="padding:12px; max-width:400px;">
                     <div style="font-weight:500;">${escapeHtml(name)}</div>
                     ${pos.formattedVolume ? `<div style="font-size:11px; color:#059669; margin-top:4px;"><i class="fas fa-calculator"></i> ${escapeHtml(pos.formattedVolume)}</div>` : ''}
                 </td>
-                <td style="padding:12px;">${statusHtml}</td>
-                <td style="padding:12px; max-width:300px; font-size:12px; color:#4b5563;">${escapeHtml(reasonText)}</td>
-                <td style="padding:12px; text-align:right; font-weight:700;">${totalFormatted} ₽</td>
+                <td style="padding:12px; white-space:nowrap;">${statusHtml}</td>
+                <td style="padding:12px; max-width:300px; font-size:12px; color:#4b5563; word-break:break-word;">${escapeHtml(reasonText)}</td>
+                <td style="padding:12px; text-align:right; font-weight:700; white-space:nowrap;">${totalFormatted} ₽</td>
             </tr>
         `;
         
         // Детали (если есть)
         if (pos.hasDetails && pos.details && pos.details.length > 0) {
-            html += renderDetailsBlock(pos.details, totalCost, idx);
+            const colspan = hasFileNames ? 7 : 6;
+            html += renderDetailsBlock(pos.details, totalCost, idx, colspan);
         }
     }
     
     tableBody.innerHTML = html;
     
-    // Прикрепляем обработчики
     setTimeout(() => {
         attachRowClickHandlers();
     }, 50);
 }
-
 function attachCoefficientClickHandlers() {
     const coeffElements = document.querySelectorAll('.coefficient-status');
     coeffElements.forEach(el => {

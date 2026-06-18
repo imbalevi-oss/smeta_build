@@ -1503,4 +1503,1488 @@ body {
     .upload-grid { grid-template-columns: 1fr; gap: 16px; }
     .coefficient-indicator { min-width: 250px; }
     .coefficient-visual-container { margin-top: 8px; }
+}/* ==================== ТЕМА "ДРАКУЛА" ==================== */
+
+body.dark-theme {
+    /* Основные цвета Dracula */
+    --bg-primary: #282a36;
+    --bg-card: #1e1f2b;
+    --bg-header: #1e1f2b;
+    --bg-input: #44475a;
+    --text-primary: #f8f8f2;
+    --text-secondary: #6272a4;
+    --text-muted: #6272a4;
+    --border-color: #44475a;
+    
+    /* Акцентные цвета Dracula */
+    --dracula-purple: #bd93f9;
+    --dracula-pink: #ff79c6;
+    --dracula-cyan: #8be9fd;
+    --dracula-green: #50fa7b;
+    --dracula-orange: #ffb86c;
+    --dracula-red: #ff5555;
+    --dracula-yellow: #f1fa8c;
+    
+    --shadow: 0 1px 3px 0 rgb(0 0 0 / 0.5);
+    --shadow-lg: 0 10px 15px -3px rgb(0 0 0 / 0.6);
+    --shadow-xl: 0 20px 25px -5px rgb(0 0 0 / 0.7);
+    
+    background: #282a36;
+    color: #f8f8f2;
+}
+
+/* ===== БАЗОВЫЕ ЭЛЕМЕНТЫ ===== */
+body.dark-theme .app-container {
+    background: #282a36;
+}
+
+body.dark-theme .app-header {
+    background: #1e1f2b;
+    border-bottom: 1px solid #44475a;
+}
+
+body.dark-theme .logo-text h2 {
+    color: #f8f8f2;
+}
+
+body.dark-theme .logo-text p {
+    color: #6272a4;
+}
+
+body.dark-theme .logo-icon {
+    background: linear-gradient(135deg, #bd93f9 0%, #ff79c6 100%);
+}
+
+body.dark-theme .db-status {
+    background: #282a36;
+    border-color: #44475a;
+    color: #6272a4;
+}
+
+body.dark-theme .status-dot {
+    background: #50fa7b;
+    box-shadow: 0 0 10px #50fa7b;
+}
+
+/* ===== КАРТОЧКА ПОЛЬЗОВАТЕЛЯ ===== */
+body.dark-theme .user-card {
+    background: #1e1f2b;
+    border: 1px solid #44475a;
+}
+
+body.dark-theme .user-card .user-info span {
+    color: #f8f8f2;
+}
+
+body.dark-theme .user-avatar {
+    background: #44475a;
+}
+
+body.dark-theme .user-avatar i {
+    color: #6272a4;
+}
+
+body.dark-theme .logout-btn {
+    background: #44475a;
+    border: 1px solid #6272a4;
+    color: #ff5555;
+}
+
+body.dark-theme .logout-btn:hover {
+    background: #ff5555;
+    color: #f8f8f2;
+    border-color: #ff5555;
+}
+
+/* ===== ВКЛАДКИ ===== */
+body.dark-theme .tab {
+    color: #6272a4;
+}
+
+body.dark-theme .tab:hover:not(.disabled) {
+    color: #f8f8f2;
+    background: rgba(189, 147, 249, 0.1);
+}
+
+body.dark-theme .tab.active {
+    color: #bd93f9;
+    background: #1e1f2b;
+    box-shadow: 0 1px 3px 0 rgb(0 0 0 / 0.4);
+}
+
+body.dark-theme .tab.active::before {
+    background: linear-gradient(135deg, #bd93f9 0%, #ff79c6 100%);
+}
+
+body.dark-theme .tab.disabled {
+    opacity: 0.3;
+}
+
+/* ===== ПРОЕКТЫ ===== */
+body.dark-theme .projects-header h3 {
+    color: #f8f8f2;
+}
+
+body.dark-theme .projects-header h3 i {
+    color: #bd93f9;
+}
+
+body.dark-theme .project-card {
+    background: #1e1f2b;
+    border: 1px solid #44475a;
+    box-shadow: var(--shadow);
+}
+
+body.dark-theme .project-card:hover {
+    border-color: #bd93f9;
+    box-shadow: var(--shadow-lg);
+}
+
+body.dark-theme .project-card.selected {
+    border-color: #bd93f9;
+    background: rgba(189, 147, 249, 0.08);
+}
+
+body.dark-theme .project-card::before {
+    background: linear-gradient(135deg, #bd93f9 0%, #ff79c6 100%);
+}
+
+body.dark-theme .project-name {
+    color: #f8f8f2;
+}
+
+body.dark-theme .project-name i {
+    color: #bd93f9;
+}
+
+body.dark-theme .project-meta {
+    color: #6272a4;
+}
+
+body.dark-theme .project-last-analysis {
+    color: #6272a4;
+}
+
+body.dark-theme .project-actions {
+    border-top-color: #44475a;
+}
+
+body.dark-theme .project-status.active {
+    background: rgba(80, 250, 123, 0.15);
+    color: #50fa7b;
+    border: 1px solid rgba(80, 250, 123, 0.2);
+}
+
+body.dark-theme .project-status.archived {
+    background: #44475a;
+    color: #6272a4;
+    border: 1px solid #6272a4;
+}
+
+body.dark-theme .selected-project-indicator {
+    background: linear-gradient(135deg, #bd93f9 0%, #ff79c6 100%);
+}
+
+/* ===== ФИЛЬТРЫ ПРОЕКТОВ ===== */
+body.dark-theme .project-filter-chip {
+    background: #1e1f2b;
+    color: #6272a4;
+    border-color: #44475a;
+}
+
+body.dark-theme .project-filter-chip:hover {
+    background: #44475a;
+    border-color: #6272a4;
+}
+
+body.dark-theme .project-filter-chip.active {
+    background: linear-gradient(135deg, #bd93f9 0%, #ff79c6 100%);
+    color: #f8f8f2;
+    border-color: transparent;
+}
+
+body.dark-theme .project-filter-chip span {
+    background: rgba(0, 0, 0, 0.3);
+}
+
+body.dark-theme .project-filter-chip.active span {
+    background: rgba(255, 255, 255, 0.2);
+}
+
+/* ===== КНОПКИ ===== */
+body.dark-theme .btn-sm {
+    background: #44475a;
+    color: #6272a4;
+    border: 1px solid #6272a4;
+}
+
+body.dark-theme .btn-sm:hover {
+    background: #6272a4;
+    color: #f8f8f2;
+}
+
+body.dark-theme .btn-primary {
+    background: linear-gradient(135deg, #bd93f9 0%, #ff79c6 100%);
+    color: #f8f8f2;
+}
+
+body.dark-theme .btn-primary:hover {
+    box-shadow: 0 0 0 2px rgba(189, 147, 249, 0.3);
+}
+
+body.dark-theme .btn-danger {
+    background: rgba(255, 85, 85, 0.15);
+    color: #ff5555;
+    border: 1px solid rgba(255, 85, 85, 0.2);
+}
+
+body.dark-theme .btn-danger:hover {
+    background: #ff5555;
+    color: #f8f8f2;
+}
+
+body.dark-theme .btn-purple {
+    background: linear-gradient(135deg, #bd93f9 0%, #ff79c6 100%);
+    color: #f8f8f2;
+}
+
+body.dark-theme .btn-gray {
+    background: #44475a;
+    color: #6272a4;
+    border: 1px solid #6272a4;
+}
+
+body.dark-theme .btn-gray:hover {
+    background: #6272a4;
+    color: #f8f8f2;
+}
+
+/* ===== ОБЛАСТЬ ЗАГРУЗКИ ===== */
+body.dark-theme .upload-card {
+    background: #1e1f2b;
+    border: 2px dashed #44475a;
+    box-shadow: var(--shadow);
+}
+
+body.dark-theme .upload-card:hover {
+    border-color: #bd93f9;
+    box-shadow: var(--shadow-lg);
+}
+
+body.dark-theme .upload-card.drag-over {
+    border-color: #bd93f9;
+    background: rgba(189, 147, 249, 0.08);
+    border-style: solid;
+}
+
+body.dark-theme .upload-card.ks2-card {
+    background: #1e1f2b;
+}
+
+body.dark-theme .upload-title {
+    color: #f8f8f2;
+}
+
+body.dark-theme .upload-subtitle {
+    color: #6272a4;
+}
+
+body.dark-theme .upload-icon {
+    background: rgba(189, 147, 249, 0.15);
+}
+
+body.dark-theme .upload-icon i {
+    color: #bd93f9;
+}
+
+body.dark-theme .upload-card .analyze-btn,
+body.dark-theme .upload-card .analyze-estimate-btn,
+body.dark-theme .upload-card .ks2-analyze-btn {
+    background: linear-gradient(135deg, #bd93f9 0%, #ff79c6 100%);
+    color: #f8f8f2;
+}
+
+body.dark-theme .upload-card .analyze-estimate-btn {
+    background: linear-gradient(135deg, #8be9fd 0%, #bd93f9 100%);
+    color: #1e1f2b;
+}
+
+body.dark-theme .upload-card .ks2-analyze-btn {
+    background: linear-gradient(135deg, #ffb86c 0%, #ff79c6 100%);
+    color: #1e1f2b;
+}
+
+/* ===== СПИСОК ФАЙЛОВ КС-2 ===== */
+body.dark-theme .ks2-file-list {
+    background: rgba(255, 184, 108, 0.08);
+}
+
+body.dark-theme .ks2-file-item {
+    background: #44475a;
+    border: 1px solid #6272a4;
+    color: #f8f8f2;
+}
+
+body.dark-theme .ks2-file-remove {
+    color: #ff5555;
+}
+
+body.dark-theme .ks2-file-remove:hover {
+    background: rgba(255, 85, 85, 0.2);
+}
+
+/* ===== ИСТОРИЯ ===== */
+body.dark-theme .history-section h3 {
+    color: #f8f8f2;
+}
+
+body.dark-theme .history-section h3 i {
+    color: #bd93f9;
+}
+
+body.dark-theme .history-list {
+    background: #1e1f2b;
+    border: 1px solid #44475a;
+}
+
+body.dark-theme .history-item {
+    background: #1e1f2b;
+    border-bottom-color: #44475a;
+}
+
+body.dark-theme .history-item:hover {
+    background: #282a36;
+}
+
+body.dark-theme .history-item.active {
+    background: rgba(189, 147, 249, 0.12);
+    border-left: 4px solid #bd93f9;
+}
+
+body.dark-theme .history-item .session-type-estimate {
+    background: rgba(189, 147, 249, 0.2);
+    color: #bd93f9;
+}
+
+body.dark-theme .history-item .session-type-ks2 {
+    background: rgba(255, 184, 108, 0.2);
+    color: #ffb86c;
+}
+
+/* ===== СТАТИСТИКА ===== */
+body.dark-theme .stats-grid .stat-item {
+    background: #1e1f2b;
+    border: 1px solid #44475a;
+}
+
+body.dark-theme .stat-label {
+    color: #6272a4;
+}
+
+body.dark-theme .stat-value {
+    color: #f8f8f2;
+}
+
+body.dark-theme .stat-item::before {
+    background: linear-gradient(135deg, #bd93f9 0%, #ff79c6 100%);
+}
+
+/* ===== РЕЗУЛЬТАТЫ ===== */
+body.dark-theme .results-card {
+    background: #1e1f2b;
+    border: 1px solid #44475a;
+}
+
+body.dark-theme .results-header {
+    background: #1e1f2b;
+    border-bottom: 1px solid #44475a;
+}
+
+body.dark-theme .results-title h3 {
+    color: #f8f8f2;
+}
+
+body.dark-theme .results-title i {
+    color: #bd93f9;
+}
+
+body.dark-theme .filter-bar {
+    background: #282a36;
+    border-bottom: 1px solid #44475a;
+}
+
+body.dark-theme .filter-label {
+    color: #6272a4;
+}
+
+body.dark-theme .chip {
+    background: #44475a;
+    color: #6272a4;
+    border: 1px solid #6272a4;
+}
+
+body.dark-theme .chip:hover {
+    background: #6272a4;
+    color: #f8f8f2;
+    border-color: #8be9fd;
+}
+
+body.dark-theme .chip.active {
+    background: linear-gradient(135deg, #bd93f9 0%, #ff79c6 100%);
+    color: #f8f8f2;
+    border-color: transparent;
+}
+
+body.dark-theme .chip[data-status="textonly"].active {
+    background: linear-gradient(135deg, #8be9fd 0%, #bd93f9 100%);
+    color: #1e1f2b;
+}
+
+/* ===== ТАБЛИЦЫ ===== */
+body.dark-theme .data-table th {
+    background: #282a36;
+    color: #6272a4;
+    border-bottom: 2px solid #44475a;
+}
+
+body.dark-theme .data-table td {
+    border-bottom: 1px solid #44475a;
+    color: #f8f8f2;
+}
+
+body.dark-theme .data-table tbody tr:hover {
+    background: rgba(255, 255, 255, 0.02);
+}
+
+body.dark-theme .position-badge {
+    background: rgba(189, 147, 249, 0.2);
+    color: #bd93f9;
+    border: 1px solid rgba(189, 147, 249, 0.2);
+}
+
+/* ===== БЭДЖИ ===== */
+body.dark-theme .badge-success {
+    background: rgba(80, 250, 123, 0.15);
+    color: #50fa7b;
+    border: 1px solid rgba(80, 250, 123, 0.2);
+}
+
+body.dark-theme .badge-warning {
+    background: rgba(255, 184, 108, 0.15);
+    color: #ffb86c;
+    border: 1px solid rgba(255, 184, 108, 0.2);
+}
+
+body.dark-theme .badge-danger {
+    background: rgba(255, 85, 85, 0.15);
+    color: #ff5555;
+    border: 1px solid rgba(255, 85, 85, 0.2);
+}
+
+body.dark-theme .badge-info {
+    background: rgba(139, 233, 253, 0.15);
+    color: #8be9fd;
+    border: 1px solid rgba(139, 233, 253, 0.2);
+}
+
+/* ===== ДЕТАЛИ ===== */
+body.dark-theme .detail-container {
+    background: #282a36;
+    border: 1px solid #44475a;
+}
+
+body.dark-theme .detail-header {
+    border-bottom-color: #44475a;
+}
+
+body.dark-theme .detail-header span:first-child {
+    color: #f8f8f2;
+}
+
+body.dark-theme .detail-header span:last-child {
+    background: #44475a;
+    color: #f8f8f2;
+}
+
+body.dark-theme .detail-table th {
+    color: #6272a4;
+    border-bottom-color: #44475a;
+}
+
+body.dark-theme .detail-table td {
+    border-bottom-color: #44475a;
+}
+
+body.dark-theme .detail-type-cell {
+    color: #f8f8f2;
+}
+
+body.dark-theme .detail-type-icon {
+    background: #44475a;
+}
+
+body.dark-theme .detail-amount {
+    color: #f8f8f2;
+}
+
+body.dark-theme .detail-progress {
+    background: #44475a;
+}
+
+body.dark-theme .detail-progress-fill {
+    background: linear-gradient(90deg, #bd93f9, #ff79c6);
+}
+
+/* ===== МОДАЛЬНОЕ ОКНО ===== */
+body.dark-theme .modal-content {
+    background: #1e1f2b;
+}
+
+body.dark-theme .modal-content h3 {
+    color: #f8f8f2;
+}
+
+body.dark-theme .modal-content h3 i {
+    color: #bd93f9;
+}
+
+body.dark-theme .modal-content input {
+    background: #282a36;
+    border: 2px solid #44475a;
+    color: #f8f8f2;
+}
+
+body.dark-theme .modal-content input:focus {
+    border-color: #bd93f9;
+    box-shadow: 0 0 0 4px rgba(189, 147, 249, 0.15);
+}
+
+/* ===== ПУСТЫЕ СОСТОЯНИЯ ===== */
+body.dark-theme .empty-projects,
+body.dark-theme .empty-state {
+    background: #1e1f2b;
+    border: 1px solid #44475a;
+}
+
+body.dark-theme .empty-projects p,
+body.dark-theme .empty-state p {
+    color: #6272a4;
+}
+
+body.dark-theme .empty-projects h3,
+body.dark-theme .empty-state h3 {
+    color: #f8f8f2;
+}
+
+body.dark-theme .empty-icon {
+    background: #44475a;
+}
+
+body.dark-theme .empty-icon i {
+    color: #6272a4;
+}
+
+/* ===== УВЕДОМЛЕНИЯ ===== */
+body.dark-theme .notification {
+    background: #1e1f2b;
+    border: 1px solid #44475a;
+}
+
+body.dark-theme .notification > div div:first-child {
+    color: #f8f8f2;
+}
+
+body.dark-theme .notification > div div:last-child {
+    color: #6272a4;
+}
+
+/* ===== РАБОЧАЯ ОБЛАСТЬ ===== */
+body.dark-theme .project-workspace-header {
+    background: linear-gradient(135deg, #1e1f2b 0%, #282a36 100%);
+}
+
+body.dark-theme .project-workspace-header h2 {
+    color: #f8f8f2;
+}
+
+body.dark-theme .project-workspace-header p {
+    color: #6272a4;
+}
+
+body.dark-theme .back-to-projects {
+    background: rgba(189, 147, 249, 0.15);
+    border: 1px solid rgba(189, 147, 249, 0.2);
+    color: #bd93f9;
+}
+
+body.dark-theme .back-to-projects:hover {
+    background: rgba(189, 147, 249, 0.25);
+}
+
+/* ===== РЕЖИМ ПРОВЕРКИ ===== */
+body.dark-theme .check-mode-container {
+    background: #1e1f2b;
+    border: 1px solid #44475a;
+}
+
+body.dark-theme .check-mode-title {
+    color: #f8f8f2;
+}
+
+body.dark-theme .check-mode-title i {
+    color: #bd93f9;
+}
+
+body.dark-theme .mode-btn {
+    background: #44475a;
+    color: #6272a4;
+    border: 1px solid #6272a4;
+}
+
+body.dark-theme .mode-btn:hover {
+    background: #6272a4;
+    color: #f8f8f2;
+}
+
+body.dark-theme .mode-btn.active {
+    background: linear-gradient(135deg, #bd93f9 0%, #ff79c6 100%);
+    color: #f8f8f2;
+    border-color: transparent;
+}
+
+body.dark-theme .mode-description,
+body.dark-theme .custom-rules-info {
+    background: rgba(80, 250, 123, 0.08);
+    border-left: 3px solid #50fa7b;
+}
+
+body.dark-theme .mode-description span,
+body.dark-theme .custom-rules-info span {
+    color: #f8f8f2;
+}
+
+body.dark-theme .mode-description i,
+body.dark-theme .custom-rules-info i {
+    color: #50fa7b;
+}
+
+/* ===== СТАТИСТИКА В РЕЗУЛЬТАТАХ ===== */
+body.dark-theme #stats > div[style*="background: linear-gradient"] {
+    background: linear-gradient(135deg, #1e1f2b 0%, #282a36 100%) !important;
+    border: 1px solid #44475a;
+}
+
+body.dark-theme #stats .stat-item {
+    background: #1e1f2b;
+    border: 1px solid #44475a;
+}
+
+body.dark-theme .files-info span {
+    background: #282a36;
+    color: #f8f8f2;
+}
+
+body.dark-theme .files-info span span {
+    background: #44475a;
+}
+
+body.dark-theme .files-info span span:last-child {
+    color: #50fa7b;
+}
+
+/* ===== СКРОЛЛБАР ===== */
+body.dark-theme ::-webkit-scrollbar-track {
+    background: #1e1f2b;
+}
+
+body.dark-theme ::-webkit-scrollbar-thumb {
+    background: #44475a;
+    border-radius: 10px;
+}
+
+body.dark-theme ::-webkit-scrollbar-thumb:hover {
+    background: #6272a4;
+}
+
+/* ===== КНОПКА ПЕРЕКЛЮЧЕНИЯ ТЕМЫ ===== */
+body.dark-theme .theme-toggle {
+    background: #1e1f2b;
+    border: 1px solid #44475a;
+    color: #f8f8f2;
+}
+
+body.dark-theme .theme-toggle:hover {
+    background: #44475a;
+    border-color: #bd93f9;
+}
+
+/* ===== МОС.РУ КНОПКА ===== */
+body.dark-theme .mosru-btn {
+    background: linear-gradient(135deg, #1e40af 0%, #1e3a8a 100%);
+}
+
+/* ===== КОЭФФИЦИЕНТЫ ===== */
+body.dark-theme .coefficient-indicator {
+    background: #282a36;
+    border-left-color: #bd93f9;
+}
+
+body.dark-theme .coefficient-indicator .coefficient-level-perfect {
+    border-left-color: #50fa7b;
+}
+
+body.dark-theme .coefficient-indicator .coefficient-level-warning {
+    border-left-color: #ffb86c;
+}
+
+body.dark-theme .coefficient-indicator .coefficient-level-critical {
+    border-left-color: #ff5555;
+}
+
+body.dark-theme .coefficient-indicator .coefficient-level-info {
+    border-left-color: #8be9fd;
+}
+
+/* ===== LOGIN ===== */
+body.dark-theme .login-card {
+    background: #1e1f2b;
+}
+
+body.dark-theme .login-title h1 {
+    background: linear-gradient(135deg, #bd93f9 0%, #ff79c6 100%);
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+}
+
+body.dark-theme .login-title p {
+    color: #6272a4;
+}
+
+body.dark-theme .input-group label {
+    color: #f8f8f2;
+}
+
+body.dark-theme .input-group input {
+    background: #282a36;
+    border: 2px solid #44475a;
+    color: #f8f8f2;
+}
+
+body.dark-theme .input-group input:focus {
+    border-color: #bd93f9;
+    box-shadow: 0 0 0 4px rgba(189, 147, 249, 0.15);
+}
+
+body.dark-theme .login-btn {
+    background: linear-gradient(135deg, #bd93f9 0%, #ff79c6 100%);
+}
+
+body.dark-theme .login-icon {
+    background: linear-gradient(135deg, #bd93f9 0%, #ff79c6 100%);
+}
+
+/* ===== СВЕДЕНИЯ О ПРОПУЩЕННЫХ ПОЗИЦИЯХ ===== */
+body.dark-theme #emptyState .empty-icon i[style*="color:#f59e0b"] {
+    color: #ffb86c !important;
+}
+
+body.dark-theme #emptyState > div[style*="background: #fef3c7"] {
+    background: rgba(255, 184, 108, 0.15) !important;
+}
+
+body.dark-theme #emptyState > div[style*="background: #fef3c7"] span {
+    color: #ffb86c !important;
+}
+/* ===== ОБЛАСТЬ ЗАГРУЗКИ - исправление псевдоэлемента ===== */
+body.dark-theme .upload-card::before {
+    background: linear-gradient(135deg, rgba(189, 147, 249, 0.05) 0%, rgba(255, 121, 198, 0.05) 100%);
+    opacity: 0;
+}
+
+body.dark-theme .upload-card:hover::before {
+    opacity: 1;
+}
+
+/* ===== ИСТОРИЯ - исправление фона строк ===== */
+body.dark-theme .history-item {
+    background: #1e1f2b !important;
+    border-bottom: 1px solid #44475a !important;
+}
+
+body.dark-theme .history-item:hover {
+    background: #282a36 !important;
+}
+
+body.dark-theme .history-item.active {
+    background: rgba(189, 147, 249, 0.12) !important;
+    border-left: 4px solid #bd93f9 !important;
+}
+
+/* ===== ДОПОЛНИТЕЛЬНО: исправление inline-стилей ===== */
+body.dark-theme .history-item[style*="background: white"] {
+    background: #1e1f2b !important;
+}
+
+body.dark-theme .history-item[style*="border-bottom: 1px solid #e5e7eb"] {
+    border-bottom: 1px solid #44475a !important;
+}
+
+body.dark-theme .history-item[style*="background: #eef2ff"] {
+    background: rgba(189, 147, 249, 0.12) !important;
+}
+
+/* ===== ПРОЕКТЫ - исправление возможных inline-стилей ===== */
+body.dark-theme .project-card[style*="background: white"] {
+    background: #1e1f2b !important;
+}
+
+body.dark-theme .project-card[style*="border: 1px solid rgba(255,255,255,0.5)"] {
+    border: 1px solid #44475a !important;
+}
+
+/* ===== СТАТИСТИКА - исправление ===== */
+body.dark-theme .stat-item[style*="background: white"] {
+    background: #1e1f2b !important;
+}
+
+body.dark-theme .stat-item[style*="border: 1px solid #e5e7eb"] {
+    border: 1px solid #44475a !important;
+}
+
+/* ===== РЕЗУЛЬТАТЫ - исправление ===== */
+body.dark-theme .results-card[style*="background: white"] {
+    background: #1e1f2b !important;
+}
+
+body.dark-theme .detail-container[style*="background: #f8fafc"] {
+    background: #282a36 !important;
+    border: 1px solid #44475a !important;
+}
+
+body.dark-theme .detail-container[style*="background: #ffffff"] {
+    background: #1e1f2b !important;
+}
+
+body.dark-theme .detail-container[style*="background: #f1f5f9"] {
+    background: #282a36 !important;
+}
+
+body.dark-theme .detail-container[style*="background: #eef2ff"] {
+    background: rgba(189, 147, 249, 0.1) !important;
+}
+
+/* ===== КОЭФФИЦИЕНТЫ - исправление ===== */
+body.dark-theme .coefficient-indicator[style*="background: #f8fafc"] {
+    background: #282a36 !important;
+}
+
+body.dark-theme .coefficient-indicator[style*="border-left: 3px solid"] {
+    border-left-color: #bd93f9 !important;
+}
+
+body.dark-theme .coefficient-indicator .coefficient-level-perfect {
+    border-left-color: #50fa7b !important;
+}
+
+body.dark-theme .coefficient-indicator .coefficient-level-warning {
+    border-left-color: #ffb86c !important;
+}
+
+body.dark-theme .coefficient-indicator .coefficient-level-critical {
+    border-left-color: #ff5555 !important;
+}
+
+body.dark-theme .coefficient-indicator .coefficient-level-info {
+    border-left-color: #8be9fd !important;
+}
+
+/* ===== ПОПАП КОЭФФИЦИЕНТА ===== */
+body.dark-theme .coefficient-popup {
+    background: #1e1f2b !important;
+    border: 1px solid #44475a !important;
+}
+
+body.dark-theme .coefficient-popup .close-popup-btn {
+    color: #6272a4 !important;
+}
+
+body.dark-theme .coefficient-popup .close-popup-btn:hover {
+    color: #ff5555 !important;
+}
+
+/* ===== ИСТОРИЯ - детали строк ===== */
+body.dark-theme .history-item div[style*="background: white"] {
+    background: #1e1f2b !important;
+}
+
+body.dark-theme .history-item div[style*="background: #eef2ff"] {
+    background: rgba(189, 147, 249, 0.12) !important;
+}
+
+body.dark-theme .history-item span[style*="background: #e0e7ff"] {
+    background: rgba(189, 147, 249, 0.2) !important;
+    color: #bd93f9 !important;
+}
+
+body.dark-theme .history-item span[style*="background: #fef3c7"] {
+    background: rgba(255, 184, 108, 0.2) !important;
+    color: #ffb86c !important;
+}
+
+body.dark-theme .history-item div[style*="background: #10b981"] {
+    background: #50fa7b !important;
+}
+
+body.dark-theme .history-item span[style*="color: #059669"] {
+    color: #50fa7b !important;
+}
+
+/* ===== ДЕТАЛИ В ТАБЛИЦЕ ===== */
+body.dark-theme .detail-container > div[style*="background: #f1f5f9"] {
+    background: #282a36 !important;
+    border-bottom: 1px solid #44475a !important;
+}
+
+body.dark-theme .detail-container > div[style*="background: #eef2ff"] {
+    background: rgba(189, 147, 249, 0.1) !important;
+    border-top: 1px solid #44475a !important;
+}
+
+body.dark-theme .detail-container > div[style*="background: #ffffff"] {
+    background: #1e1f2b !important;
+}
+
+/* ===== ГРУППЫ ДЕТАЛЕЙ ===== */
+body.dark-theme .detail-container div[style*="background: #2563eb08"] {
+    background: rgba(189, 147, 249, 0.08) !important;
+    border-left-color: #bd93f9 !important;
+}
+
+body.dark-theme .detail-container div[style*="background: #d9770608"] {
+    background: rgba(255, 184, 108, 0.08) !important;
+    border-left-color: #ffb86c !important;
+}
+
+body.dark-theme .detail-container div[style*="background: #05966908"] {
+    background: rgba(80, 250, 123, 0.08) !important;
+    border-left-color: #50fa7b !important;
+}
+
+body.dark-theme .detail-container div[style*="background: #db277708"] {
+    background: rgba(255, 85, 85, 0.08) !important;
+    border-left-color: #ff5555 !important;
+}
+
+body.dark-theme .detail-container div[style*="background: #7c3aed08"] {
+    background: rgba(189, 147, 249, 0.08) !important;
+    border-left-color: #bd93f9 !important;
+}
+
+/* ===== ЦВЕТА ГРУПП В ДЕТАЛЯХ ===== */
+body.dark-theme .detail-container span[style*="color: #2563eb"] {
+    color: #bd93f9 !important;
+}
+
+body.dark-theme .detail-container span[style*="color: #d97706"] {
+    color: #ffb86c !important;
+}
+
+body.dark-theme .detail-container span[style*="color: #059669"] {
+    color: #50fa7b !important;
+}
+
+body.dark-theme .detail-container span[style*="color: #db2777"] {
+    color: #ff5555 !important;
+}
+
+body.dark-theme .detail-container span[style*="color: #7c3aed"] {
+    color: #bd93f9 !important;
+}
+
+body.dark-theme .detail-container span[style*="color: #667eea"] {
+    color: #bd93f9 !important;
+}
+
+body.dark-theme .detail-container span[style*="color: #10b981"] {
+    color: #50fa7b !important;
+}
+/* ===== ПЕРЕОПРЕДЕЛЕНИЕ INLINE-СТИЛЕЙ ===== */
+
+/* Исправление upload-card с inline background: white */
+body.dark-theme .upload-card[style*="background: white"],
+body.dark-theme .upload-card[style*="background:white"],
+body.dark-theme .upload-card {
+    background: #1e1f2b !important;
+    border-color: #44475a !important;
+}
+
+/* Исправление upload-card при наведении с inline-стилями */
+body.dark-theme .upload-card[style*="background: white"]:hover,
+body.dark-theme .upload-card[style*="background:white"]:hover,
+body.dark-theme .upload-card:hover {
+    border-color: #bd93f9 !important;
+    background: #1e1f2b !important;
+}
+
+/* Исправление drag-over состояния */
+body.dark-theme .upload-card.drag-over[style*="background: white"],
+body.dark-theme .upload-card.drag-over {
+    background: rgba(189, 147, 249, 0.08) !important;
+    border-color: #bd93f9 !important;
+}
+
+/* Исправление upload-card с has-file классом */
+body.dark-theme .upload-card.has-file[style*="background: #f0fdf4"],
+body.dark-theme .upload-card.has-file {
+    background: rgba(80, 250, 123, 0.08) !important;
+    border-color: #50fa7b !important;
+}
+
+/* Исправление KS2 карточки */
+body.dark-theme .upload-card.ks2-card[style*="background: #fefce8"],
+body.dark-theme .upload-card.ks2-card {
+    background: #1e1f2b !important;
+    border-color: #44475a !important;
+}
+
+body.dark-theme .upload-card.ks2-card.has-file[style*="background: #f0fdf4"],
+body.dark-theme .upload-card.ks2-card.has-file {
+    background: rgba(80, 250, 123, 0.08) !important;
+    border-color: #50fa7b !important;
+}
+
+/* Исправление псевдоэлемента ::before */
+body.dark-theme .upload-card::before {
+    background: linear-gradient(135deg, rgba(189, 147, 249, 0.05) 0%, rgba(255, 121, 198, 0.05) 100%) !important;
+    opacity: 0 !important;
+}
+
+body.dark-theme .upload-card:hover::before {
+    opacity: 1 !important;
+}
+/* В конце style.css добавить */
+
+/* ==================== АВАТАРКИ ==================== */
+.user-avatar {
+    position: relative;
+    cursor: pointer;
+    transition: all 0.2s ease;
+    border-radius: 50%;
+}
+
+.user-avatar:hover {
+    transform: scale(1.05);
+    box-shadow: 0 0 0 4px rgba(102, 126, 234, 0.2);
+}
+
+.user-avatar .avatar-edit-badge {
+    position: absolute;
+    bottom: -2px;
+    right: -2px;
+    background: #667eea;
+    color: white;
+    border-radius: 50%;
+    width: 20px;
+    height: 20px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 10px;
+    border: 2px solid white;
+    transition: all 0.2s ease;
+}
+
+.user-avatar:hover .avatar-edit-badge {
+    background: #5a67d8;
+    transform: scale(1.1);
+}
+
+/* Аватарки в модалке */
+.avatar-option {
+    cursor: pointer;
+    border-radius: 16px;
+    padding: 8px;
+    border: 3px solid transparent;
+    transition: all 0.2s ease;
+    text-align: center;
+}
+
+.avatar-option:hover {
+    transform: scale(1.05);
+    background: rgba(102, 126, 234, 0.05);
+}
+
+.avatar-option.selected {
+    border-color: #667eea;
+    background: rgba(102, 126, 234, 0.08);
+}
+
+.avatar-option img {
+    width: 64px;
+    height: 64px;
+    border-radius: 50%;
+    display: block;
+    margin: 0 auto;
+    background: #f1f5f9;
+}
+
+/* В темной теме */
+body.dark-theme .avatar-option img {
+    background: #44475a;
+}
+
+body.dark-theme .avatar-option.selected {
+    border-color: #bd93f9;
+    background: rgba(189, 147, 249, 0.12);
+}
+
+body.dark-theme .avatar-option:hover {
+    background: rgba(189, 147, 249, 0.08);
+}
+
+body.dark-theme .user-avatar .avatar-edit-badge {
+    background: #bd93f9;
+    border-color: #1e1f2b;
+}
+
+body.dark-theme .user-avatar:hover .avatar-edit-badge {
+    background: #ff79c6;
+}
+/* ==================== УВЕЛИЧЕННАЯ АВАТАРКА ==================== */
+
+.user-card {
+    padding: 20px 28px !important;
+    border-radius: 20px !important;
+}
+
+.user-info {
+    gap: 20px !important;
+}
+
+.user-avatar {
+    width: 72px !important;
+    height: 72px !important;
+    cursor: pointer;
+    position: relative;
+    transition: all 0.3s ease;
+}
+
+.user-avatar:hover {
+    transform: scale(1.05);
+}
+
+.user-avatar:hover .avatar-edit-badge {
+    transform: scale(1.15);
+    box-shadow: 0 4px 12px rgba(102, 126, 234, 0.6);
+}
+
+.user-avatar img {
+    width: 72px !important;
+    height: 72px !important;
+    border-radius: 50% !important;
+    display: block !important;
+    background: #f1f5f9;
+    border: 3px solid #e2e8f0;
+    transition: all 0.3s ease;
+}
+
+.user-avatar img:hover {
+    border-color: #667eea;
+    box-shadow: 0 0 0 4px rgba(102, 126, 234, 0.2);
+}
+
+.avatar-edit-badge {
+    position: absolute;
+    bottom: 0px;
+    right: 0px;
+    background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+    color: white;
+    border-radius: 50%;
+    width: 26px;
+    height: 26px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 13px;
+    border: 3px solid white;
+    box-shadow: 0 2px 8px rgba(102, 126, 234, 0.4);
+    transition: all 0.3s ease;
+}
+
+.avatar-edit-badge:hover {
+    transform: scale(1.15);
+    box-shadow: 0 4px 12px rgba(102, 126, 234, 0.6);
+}
+
+#userName {
+    font-size: 20px !important;
+    font-weight: 700 !important;
+    color: #1f2937 !important;
+}
+
+.user-info div:last-child span:first-child {
+    font-size: 14px;
+    color: #6b7280;
+}
+
+#userRole {
+    margin-left: 12px;
+    padding: 3px 12px;
+    background: #e0e7ff;
+    border-radius: 20px;
+    color: #4f46e5;
+    font-size: 11px;
+    font-weight: 600;
+}
+
+/* Тёмная тема */
+body.dark-theme .user-card {
+    background: #1e1f2b !important;
+    border: 1px solid #44475a !important;
+}
+
+body.dark-theme .user-avatar img {
+    border-color: #44475a;
+    background: #282a36;
+}
+
+body.dark-theme .user-avatar img:hover {
+    border-color: #bd93f9;
+}
+
+body.dark-theme #userName {
+    color: #f8f8f2 !important;
+}
+
+body.dark-theme .user-info div:last-child span:first-child {
+    color: #6272a4 !important;
+}
+
+body.dark-theme #userRole {
+    background: rgba(189, 147, 249, 0.2);
+    color: #bd93f9;
+}
+
+body.dark-theme .avatar-edit-badge {
+    background: linear-gradient(135deg, #bd93f9 0%, #ff79c6 100%);
+    border-color: #1e1f2b;
+}
+/* ==================== УВЕЛИЧЕННАЯ МОДАЛКА АВАТАРОК ==================== */
+
+#avatarModal .modal-content {
+    max-width: 700px !important;
+    padding: 40px !important;
+    border-radius: 28px !important;
+    animation: modalSlideUp 0.3s ease !important;
+}
+
+@keyframes modalSlideUp {
+    from {
+        opacity: 0;
+        transform: translateY(30px) scale(0.95);
+    }
+    to {
+        opacity: 1;
+        transform: translateY(0) scale(1);
+    }
+}
+
+#avatarModal .modal-content h3 {
+    font-size: 28px !important;
+    font-weight: 700 !important;
+    color: #1f2937 !important;
+    display: flex !important;
+    align-items: center !important;
+    gap: 14px !important;
+    margin: 0 !important;
+}
+
+#avatarModal .modal-content h3 i {
+    color: #667eea !important;
+    font-size: 28px !important;
+}
+
+#avatarGrid {
+    display: grid !important;
+    grid-template-columns: repeat(5, 1fr) !important;
+    gap: 16px !important;
+    margin: 0 0 24px 0 !important;
+    max-height: 480px !important;
+    overflow-y: auto !important;
+    padding: 8px 4px !important;
+}
+
+#avatarGrid::-webkit-scrollbar {
+    width: 6px !important;
+}
+
+#avatarGrid::-webkit-scrollbar-track {
+    background: #f1f5f9 !important;
+    border-radius: 10px !important;
+}
+
+#avatarGrid::-webkit-scrollbar-thumb {
+    background: #cbd5e1 !important;
+    border-radius: 10px !important;
+}
+
+#avatarGrid::-webkit-scrollbar-thumb:hover {
+    background: #94a3b8 !important;
+}
+
+.avatar-option {
+    cursor: pointer !important;
+    border-radius: 20px !important;
+    padding: 12px 8px 10px 8px !important;
+    border: 4px solid transparent !important;
+    transition: all 0.25s ease !important;
+    text-align: center !important;
+    position: relative !important;
+}
+
+.avatar-option:hover {
+    transform: scale(1.08) !important;
+    box-shadow: 0 8px 25px rgba(0, 0, 0, 0.12) !important;
+}
+
+.avatar-option.selected {
+    border-color: #667eea !important;
+    background: rgba(102, 126, 234, 0.08) !important;
+}
+
+.avatar-option img {
+    width: 80px !important;
+    height: 80px !important;
+    border-radius: 50% !important;
+    display: block !important;
+    margin: 0 auto 8px !important;
+    background: #f1f5f9 !important;
+    border: 2px solid #e2e8f0 !important;
+    transition: all 0.25s ease !important;
+}
+
+.avatar-option:hover img {
+    border-color: #667eea !important;
+}
+
+.avatar-option .avatar-name {
+    font-size: 13px !important;
+    font-weight: 500 !important;
+    color: #6b7280 !important;
+}
+
+.avatar-option.selected .avatar-name {
+    color: #667eea !important;
+    font-weight: 700 !important;
+}
+
+.avatar-option .check-badge {
+    position: absolute !important;
+    top: -6px !important;
+    right: -6px !important;
+    background: #667eea !important;
+    color: white !important;
+    border-radius: 50% !important;
+    width: 28px !important;
+    height: 28px !important;
+    display: flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    font-size: 12px !important;
+    border: 2px solid white !important;
+    box-shadow: 0 2px 8px rgba(102, 126, 234, 0.4) !important;
+}
+
+.avatar-option .selected-label {
+    color: #667eea !important;
+    font-size: 14px !important;
+    margin-top: 4px !important;
+    font-weight: 700 !important;
+}
+
+/* Тёмная тема для модалки */
+body.dark-theme #avatarModal .modal-content {
+    background: #1e1f2b !important;
+}
+
+body.dark-theme #avatarModal .modal-content h3 {
+    color: #f8f8f2 !important;
+}
+
+body.dark-theme #avatarModal .modal-content h3 i {
+    color: #bd93f9 !important;
+}
+
+body.dark-theme #avatarModal .modal-content .btn-gray {
+    background: #44475a !important;
+    border-color: #6272a4 !important;
+    color: #f8f8f2 !important;
+}
+
+body.dark-theme #avatarModal .modal-content .btn-gray:hover {
+    background: #6272a4 !important;
+}
+
+body.dark-theme #avatarGrid::-webkit-scrollbar-track {
+    background: #282a36 !important;
+}
+
+body.dark-theme #avatarGrid::-webkit-scrollbar-thumb {
+    background: #44475a !important;
+}
+
+body.dark-theme #avatarGrid::-webkit-scrollbar-thumb:hover {
+    background: #6272a4 !important;
+}
+
+body.dark-theme .avatar-option {
+    border-color: transparent !important;
+}
+
+body.dark-theme .avatar-option:hover {
+    border-color: #6272a4 !important;
+}
+
+body.dark-theme .avatar-option.selected {
+    border-color: #bd93f9 !important;
+    background: rgba(189, 147, 249, 0.12) !important;
+}
+
+body.dark-theme .avatar-option img {
+    border-color: #44475a !important;
+    background: #282a36 !important;
+}
+
+body.dark-theme .avatar-option:hover img {
+    border-color: #bd93f9 !important;
+}
+
+body.dark-theme .avatar-option .avatar-name {
+    color: #6272a4 !important;
+}
+
+body.dark-theme .avatar-option.selected .avatar-name {
+    color: #bd93f9 !important;
+}
+
+body.dark-theme .avatar-option .check-badge {
+    background: #bd93f9 !important;
+    border-color: #1e1f2b !important;
+}
+
+body.dark-theme .avatar-option .selected-label {
+    color: #bd93f9 !important;
+}
+
+body.dark-theme #avatarModal .modal-content .info-box {
+    background: #282a36 !important;
+}
+
+body.dark-theme #avatarModal .modal-content .info-box i {
+    color: #bd93f9 !important;
+}
+
+body.dark-theme #avatarModal .modal-content .info-box span {
+    color: #6272a4 !important;
 }

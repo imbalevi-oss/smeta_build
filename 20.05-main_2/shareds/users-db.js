@@ -19,13 +19,14 @@ async function initUsersDatabase() {
             institution NVARCHAR(255),
             fullname NVARCHAR(255),
             role NVARCHAR(20) DEFAULT 'user',
+            avatar NVARCHAR(50) DEFAULT 'default',
             is_active INT DEFAULT 1,
             last_login DATETIME2,
             created_at DATETIME2 DEFAULT DATEADD(hour, 3, GETUTCDATE()),
             updated_at DATETIME2
         )
     `);
-
+await addColumnIfNotExists('users', 'avatar', "NVARCHAR(50) DEFAULT 'default'");
     // Создаём администратора, если нет пользователей
     const count = await getOne(`SELECT COUNT(*) as cnt FROM users`);
     if (count.cnt === 0) {
@@ -169,7 +170,32 @@ async function changePassword(id, oldPassword, newPassword) {
     
     return result.changes > 0;
 }
+async function updateAvatar(userId, avatar) {
+    const result = await run(`
+        UPDATE users 
+        SET avatar = @p0, updated_at = DATEADD(hour, 3, GETUTCDATE())
+        WHERE id = @p1
+    `, [avatar, userId]);
+    return result.changes > 0;
+}
 
+/**
+ * Получение пользователя с аватаркой
+ */
+async function getUserWithAvatar(id) {
+    return await getOne(`SELECT id, username, institution, fullname, role, avatar, is_active, created_at FROM users WHERE id = @p0`, [id]);
+}
+
+// Обновить getUserById и getUserByUsername чтобы возвращали avatar
+// Замените существующие функции на эти:
+
+async function getUserById(id) {
+    return await getOne(`SELECT id, username, institution, fullname, role, avatar, is_active, created_at FROM users WHERE id = @p0`, [id]);
+}
+
+async function getUserByUsername(username) {
+    return await getOne(`SELECT id, username, institution, fullname, role, avatar, is_active FROM users WHERE username = @p0`, [username]);
+}
 // Проверка существования БД
 function isDatabaseExists() { return true; }
 
@@ -187,5 +213,7 @@ module.exports = {
     updatePassword,
     changePassword,
     isDatabaseExists,
-    hashPassword
+    hashPassword,
+       updateAvatar,           // <-- НОВОЕ
+    getUserWithAvatar  
 };

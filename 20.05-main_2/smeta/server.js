@@ -9,6 +9,7 @@ const usersDb = require('../shareds/users-db');
 const logsDb = require('../shareds/logs-db');
 const config = require('../shareds/config');
 const validateEnv = require('../shareds/env-validator');
+const avatarRoutes = require('./routes/avatar');
 const { setGlobalMaps } = require('./lib/analysis-engine');
 
 validateEnv();
@@ -33,6 +34,8 @@ if (!fs.existsSync(uploadDir)) {
 
 app.use(express.static(publicDir));
 app.use('/uploads', express.static(uploadDir));
+app.use('/api', avatarRoutes); 
+app.use('/avatars', express.static(path.join(__dirname, 'public/avatars')));
 // ==================== ГЕНЕРАЦИЯ WORD ====================
 const { Document, Packer, Paragraph, TextRun, AlignmentType, ImageRun } = require('docx');
 

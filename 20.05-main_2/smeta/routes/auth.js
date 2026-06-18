@@ -6,7 +6,7 @@ const usersDb = require('../../shareds/users-db');
 
 /**
  * POST /api/login
- * Логин пользователя
+ * Логин пользователя с возвратом аватарки
  */
 router.post('/login', async (req, res) => {
     const { username, password } = req.body;
@@ -38,21 +38,23 @@ router.post('/login', async (req, res) => {
             });
         }
         
-        
+        // Получаем полную информацию с аватаркой
+        const fullUser = await usersDb.getUserById(user.id);
         
         res.json({
             success: true,
             user: {
-                id: user.id,
-                username: user.username,
-                fullname: user.fullname || user.username,
-                role: user.role || 'user',
-                institution: user.institution || ''
+                id: fullUser.id,
+                username: fullUser.username,
+                fullname: fullUser.fullname || fullUser.username,
+                role: fullUser.role || 'user',
+                institution: fullUser.institution || '',
+                avatar: fullUser.avatar || 'default'  // <-- ВАЖНО: возвращаем аватарку
             }
         });
         
     } catch (err) {
-        
+        console.error('[auth] Ошибка входа:', err);
         res.status(500).json({
             success: false,
             error: 'Ошибка сервера',
@@ -63,7 +65,7 @@ router.post('/login', async (req, res) => {
 
 /**
  * GET /api/users/:id
- * Получение информации о пользователе
+ * Получение информации о пользователе с аватаркой
  */
 router.get('/users/:id', async (req, res) => {
     const userId = parseInt(req.params.id);
@@ -90,10 +92,11 @@ router.get('/users/:id', async (req, res) => {
             username: user.username,
             fullname: user.fullname,
             institution: user.institution,
-            role: user.role
+            role: user.role,
+            avatar: user.avatar || 'default'  // <-- ВАЖНО: возвращаем аватарку
         });
     } catch (err) {
-       
+        console.error('[auth] Ошибка:', err);
         res.status(500).json({
             success: false,
             error: 'Ошибка сервера'
@@ -103,7 +106,7 @@ router.get('/users/:id', async (req, res) => {
 
 /**
  * GET /api/verify
- * Проверка сессии (всегда успешна для простой версии)
+ * Проверка сессии
  */
 router.get('/verify', (req, res) => {
     res.json({ success: true });
@@ -114,7 +117,6 @@ router.get('/verify', (req, res) => {
  * Выход из системы
  */
 router.post('/logout', (req, res) => {
-    
     res.json({ success: true, message: 'Выход выполнен' });
 });
 

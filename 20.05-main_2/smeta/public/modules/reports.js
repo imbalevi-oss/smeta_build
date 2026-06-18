@@ -614,44 +614,61 @@ export async function copyFilteredCodes() {
         if (textLinesCount > 0) {
             if (notAllowedCodes.length > 0 || warningCodes.length > 0) text += '\n';
             text += `Признак «Возможный риск»
-    В сметной документации обнаружено ${textLinesCount} позиций, сформированных «по цене поставщика»
+    В сметной документации обнаружено ${textLinesCount} позиций, сформированных «по цене поставщика».
     Заказчику необходимо дополнительно проверить в открытых источниках информацию об актуальной рыночной стоимости материальных ресурсов «по цене поставщика» (с учетом положений распоряжения Правительства Москвы от 16.05.2014 № 242-РП). В случае выявления завышения стоимости материального ресурса более чем на 25%, рекомендуется рассмотреть возможность снижения стоимости материального ресурса на основании п. 1 ч. 1 ст. 95 Закона о контрактной системе.
-    
     `;
         }
 
-        // ==================== ЗАКЛЮЧЕНИЕ ====================
-        text += `В связи с вышеизложенным Учреждению необходимо:
+       // ==================== ЗАКЛЮЧЕНИЕ ====================
+// ==================== ЗАКЛЮЧЕНИЕ ====================
+const hasNotAllowedOrWarning = notAllowedCodes.length > 0 || warningCodes.length > 0;
+const hasOnlyPriceSupplier = textLinesCount > 0 && !hasNotAllowedOrWarning;
+
+if (hasNotAllowedOrWarning) {
+    // Полный текст с "В связи с вышеизложенным..."
+    text += `В связи с вышеизложенным Учреждению необходимо:
 
 `;
-        let пункт = 1;
+    let пункт = 1;
 
-        if (notAllowedCodes.length > 0) {
-            text += `${пункт}. По признаку «Нельзя применить» в течение трех рабочих дней с даты получения данного письма рассчитать с учетом полученных замечаний стоимость работ по позициям сметы, указанным в данном письме, и направить предварительный расчет стоимости работ по таким позициям сметы в ГКУ СФК ДОНМ по форме, прилагаемой к письму.
-
-`;
-            пункт++;
-        }
-
-        if (warningCodes.length > 0) {
-            text += `${пункт}. По признаку «Требует внимания» обосновать/подтвердить применение/неприменение повышающих/понижающих коэффициентов, и в случае исправления расчётов стоимости работ направить предварительный расчет стоимости работ по таким позициям сметы в ГКУ СФК ДОНМ по форме, прилагаемой к письму.
+    if (notAllowedCodes.length > 0) {
+        text += `${пункт}. По признаку «Нельзя применить» в течение трех рабочих дней с даты получения данного письма рассчитать с учетом полученных замечаний стоимость работ по позициям сметы, указанным в данном письме, и направить предварительный расчет стоимости работ по таким позициям сметы в ГКУ СФК ДОНМ по форме, прилагаемой к письму.
 
 `;
-            пункт++;
-        }
+        пункт++;
+    }
 
-        text += `${пункт}. Учесть выявленные недостатки при приемке и оплате работ по контракту.
+    if (warningCodes.length > 0) {
+        text += `${пункт}. По признаку «Требует внимания» обосновать/подтвердить применение/неприменение повышающих/понижающих коэффициентов, и в случае исправления расчётов стоимости работ направить предварительный расчет стоимости работ по таким позициям сметы в ГКУ СФК ДОНМ по форме, прилагаемой к письму.
 
 `;
-            пункт++;
+        пункт++;
+    }
 
-        text += `${пункт}. Предоставить в ГКУ СФК ДОНМ в течение 3-х рабочих дней информацию о принятых мерах.
+    // Пункт 3 — Учесть недостатки
+    text += `${пункт}. Учесть выявленные недостатки при приемке и оплате работ по контракту.
+
+`;
+    пункт++;
+
+    // Пункт 4 — Предоставить информацию о принятых мерах
+    text += `${пункт}. Предоставить в ГКУ СФК ДОНМ в течение 3-х рабочих дней информацию о принятых мерах.
         
 `;
-
-             пункт++;
-
-        text += `${пункт}. После осуществления приемки выполненных работ по контракту предоставить в течение 3-х рабочих дней в ГКУ СФК ДОНМ акты о приемке выполненных работ по форме КС-2 в формате EXCEL.`;
+    пункт++;
+       
+    text += `${пункт}. После осуществления приемки выполненных работ по контракту предоставить в течение 3-х рабочих дней в ГКУ СФК ДОНМ акты о приемке выполненных работ по форме КС-2.\n`;
+    
+    text += '\n';
+    text += `Приложение: Форма для заполнения в формате EXCEL.`;
+    
+    
+} else if (hasOnlyPriceSupplier) {
+    // Если олько по цене поставщика — один пункт
+    text += ` В связи с вышеизложенным Учреждению необходимо предоставить в ГКУ СФК ДОНМ в течение 3-х рабочих дней информацию о принятых мерах.
+        
+`;
+}
 
         // ==================== КОПИРОВАНИЕ В БУФЕР ====================
         if (navigator.clipboard && window.isSecureContext) {
@@ -1092,3 +1109,409 @@ export function downloadExcelReport() {
         })
         .catch(error => showError(error.message));
 }
+// modules/reports.js
+
+/**
+ * Копирует письмо со ВСЕХ загруженных файлов
+ */
+// modules/reports.js
+
+/**
+ * Копирует письмо со ВСЕХ загруженных файлов
+ * Структура: шапка + по каждому файлу свои проблемы + общее заключение
+ */
+// modules/reports.js
+
+/**
+ * Копирует письмо со ВСЕХ загруженных файлов
+ * Использует ТЕ ЖЕ правила фильтрации, что и copyFilteredCodes
+ * Структура: шапка + по каждому файлу свои проблемы + общее заключение
+ */
+window.copyAllFilesReport = async function() {
+    // Пробуем получить данные из разных источников
+    let allPositions = AppState.allMultiplePositions || AppState.detailedPositionsData || [];
+    let filesInfo = AppState.multipleFilesInfo || [];
+    
+    // Если filesInfo пустая, но есть detailedPositionsData — восстанавливаем
+    if (!filesInfo.length && allPositions.length) {
+        const fileNames = [...new Set(allPositions.map(p => p.fileName).filter(Boolean))];
+        filesInfo = fileNames.map(name => ({
+            name: name,
+            positions: allPositions.filter(p => p.fileName === name),
+            positionsCount: allPositions.filter(p => p.fileName === name).length,
+            amount: allPositions.filter(p => p.fileName === name).reduce((sum, p) => sum + (p.totalAmount || 0), 0),
+            sessionId: null,
+            stats: {}
+        }));
+        console.log('🔄 Восстановлены filesInfo из detailedPositionsData:', filesInfo.length);
+    }
+    
+    if (!filesInfo.length || !allPositions.length) {
+        showError('Нет данных для копирования');
+        return;
+    }
+
+    try {
+        const currentDateTime = new Date().toLocaleString('ru-RU', {
+            timeZone: 'Europe/Moscow',
+            day: '2-digit',
+            month: '2-digit',
+            year: 'numeric'
+        });
+
+        // ========== ФУНКЦИЯ ПОЛУЧЕНИЯ КОЭФФИЦИЕНТА ==========
+        function getActualCoefficientIfExists(item) {
+            let actual = item.actualCoefficient ?? item.actual_coefficient;
+            if (actual !== null && actual !== undefined && actual !== 0 && actual !== 1) {
+                return actual;
+            }
+            return null;
+        }
+
+        // ========== ФУНКЦИЯ ПРОВЕРКИ, ЯВЛЯЕТСЯ ЛИ ОПИСАНИЕ ЗАГОЛОВКОМ ==========
+        function isHeadingDescription(description) {
+            if (!description || description === '—') return false;
+            
+            const lowerDesc = description.toLowerCase();
+            
+            const headingPatterns = [
+                /^глава\s+\d+/i, /^лава\s+\d+/i, /^сборник\s+\d+/i,
+                /^раздел\s+\d+/i, /^часть\s+\d+/i, /^отдел\s+\d+/i,
+                /^таблица\s+\d+/i, /^приложение\s+\d+/i,
+                /^\.\s*глава\s+\d+/i, /^\.\s*лава\s+\d+/i, /^\.\s*сборник\s+\d+/i
+            ];
+            
+            const startOfDesc = lowerDesc.substring(0, 60);
+            for (const pattern of headingPatterns) {
+                if (pattern.test(startOfDesc)) return true;
+            }
+            
+            const shortHeadingKeywords = ['глава', 'лава', 'сборник', 'раздел', 'часть', 'отдел'];
+            const words = lowerDesc.split(/\s+/).filter(w => w.length > 0);
+            
+            if (words.length <= 5) {
+                for (const keyword of shortHeadingKeywords) {
+                    if (lowerDesc.includes(keyword) && /\d/.test(lowerDesc)) {
+                        return true;
+                    }
+                }
+            }
+            
+            return false;
+        }
+
+        // ========== ПРОВЕРКА НАЛИЧИЯ КОДА 1.50 ==========
+        const code150ExactList = [
+            '1.50-3203-33-1/1',
+            '1.50-3203-33-2/1',
+            '1.50-3203-32-1/1',
+            '1.50-3203-32-2/1',
+            '1.50-3203-35-1/1',
+            '1.50-3203-35-2/1'
+        ];
+
+        const hasCode150 = allPositions.some(item => {
+            const code = item.extractedCode || item.code || '';
+            return code150ExactList.includes(code);
+        });
+
+        // ========== МАССИВЫ ДЛЯ ПРОВЕРКИ КОДОВ 1.13 ==========
+        const code113Prefixes = [
+            '1.13-3103-1', '1.13-3103-2', '1.13-3103-3', '1.13-3103-4', '1.13-3103-5',
+            '1.13-3103-6', '1.13-3103-7', '1.13-3103-8', '1.13-3103-9', '1.13-3103-10',
+            '1.13-3103-11', '1.13-3103-12', '1.13-3103-13', '1.13-3103-14', '1.13-3103-15',
+            '1.13-3103-16', '1.13-3103-17', '1.13-3103-18', '1.13-3103-19', '1.13-3103-20',
+            '1.13-3103-21',
+            '1.13-3101-1', '1.13-3101-2', '1.13-3101-3', '1.13-3101-4',
+            '1.13-3101-5', '1.13-3101-6', '1.13-3101-7', '1.13-3101-8',
+            '1.13-3503-1', '1.13-3503-3', '1.13-3603-2', '1.13-3603-22',
+            '1.13-3501-1', '1.13-3501-2'
+        ];
+
+        const code113ExactList = [
+            '1.13-3101-8-1/1',
+            '1.13-3101-7-8/1',
+            '1.13-3101-7-7/1',
+            '1.13-3101-7-6/1',
+            '1.13-3101-7-5/1',
+            '1.13-3101-7-4/1',
+            '1.13-3101-7-3/1',
+            '1.13-3101-7-2/1',
+            '1.13-3101-7-1/1',
+            '1.13-3101-6-4/1',
+            '1.13-3101-6-3/1',
+            '1.13-3101-6-2/1',
+            '1.13-3101-5-6/1',
+            '1.13-3101-5-5/1',
+            '1.13-3101-5-4/1',
+            '1.13-3101-5-3/1',
+            '1.13-3101-5-2/1',
+            '1.13-3101-5-1/1',
+            '1.13-3101-4-6/1',
+            '1.13-3101-4-5/1',
+            '1.13-3101-4-4/1',
+            '1.13-3101-4-3/1',
+            '1.13-3101-4-2/1',
+            '1.13-3101-4-1/1',
+            '1.13-3101-3-12/1',
+            '1.13-3101-3-11/1',
+            '1.13-3101-3-10/1',
+            '1.13-3101-3-9/1',
+            '1.13-3101-3-8/1',
+            '1.13-3101-3-7/1',
+            '1.13-3101-3-6/1',
+            '1.13-3101-3-5/1',
+            '1.13-3101-3-4/1',
+            '1.13-3101-3-3/1',
+            '1.13-3101-3-2/1',
+            '1.13-3101-3-1/1',
+            '1.13-3101-2-6/1',
+            '1.13-3101-2-5/1',
+            '1.13-3101-2-4/1',
+            '1.13-3101-2-3/1',
+            '1.13-3101-2-2/1',
+            '1.13-3101-2-1/1',
+            '1.13-3101-1-12/1',
+            '1.13-3101-1-11/1',
+            '1.13-3101-1-10/1',
+            '1.13-3101-1-9/1',
+            '1.13-3101-1-8/1',
+            '1.13-3101-1-7/1',
+            '1.13-3101-1-6/1',
+            '1.13-3101-1-5/1',
+            '1.13-3101-1-4/1',
+            '1.13-3101-1-3/1',
+            '1.13-3101-1-2/1',
+            '1.13-3101-1-1/1'
+        ];
+
+        // ========== ОСНОВНАЯ ФУНКЦИЯ ПРОВЕРКИ (ТА ЖЕ, ЧТО В copyFilteredCodes) ==========
+        function shouldIncludeCode(item) {
+            const code = item.extractedCode || item.code || '';
+            const actualCoeff = getActualCoefficientIfExists(item);
+            
+            // БЛОКИРОВКА КОЭФФИЦИЕНТОВ 0.1, 0.2, 0.3
+            if (actualCoeff !== null) {
+                const roundedCoeff = Math.round(actualCoeff * 10) / 10;
+                if (roundedCoeff === 0.1 || roundedCoeff === 0.2 || roundedCoeff === 0.3) {
+                    return false;
+                }
+            }
+            
+            // 1. КОД 1.49
+            if (code === '1.49-9201-1-3/1' || code.startsWith('1.49-9201-1-3/1')) {
+                return actualCoeff !== null && actualCoeff > 65;
+            }
+            
+            // 2. КОЭФФИЦИЕНТ > 1 - ВСЕГДА ВЫВОДИМ
+            if (actualCoeff !== null && actualCoeff > 1) {
+                return true;
+            }
+            
+            // 3. КОДЫ 1.13 (только из массивов)
+            const isCode113 = code113ExactList.includes(code) || 
+                              code113Prefixes.some(prefix => code.startsWith(prefix));
+            
+            if (isCode113) {
+                return hasCode150;
+            }
+            
+            // 4. ОСТАЛЬНЫЕ КОДЫ
+            if (item.isText || item.is_text === 1) return true;
+            if (item.status === 'Нельзя применять' || item.isRestoration) return true;
+            if (item.status === 'Обратите внимание') return true;
+            
+            return false;
+        }
+
+        // ========== ФОРМИРОВАНИЕ ПИСЬМА ==========
+        let text = `ГКУ СФК ДОНМ ${currentDateTime} проведен автоматизированный мониторинг применения сметных нормативов в сметах, прилагаемых к контрактам.
+
+По итогам проведенного мониторинга по контракту от ________ № _______ на _________________ в сметной документации выявлены следующие недостатки с признаками «Нельзя применить», «Требует внимания», «Возможный риск»:
+
+`;
+
+        // ================================================================
+        // ========== ПРОХОДИМ ПО КАЖДОМУ ФАЙЛУ ==========
+        // ================================================================
+        let totalNotAllowed = 0;
+        let totalWarning = 0;
+        let totalTextLines = 0;
+        let allFilteredPositions = [];
+
+        for (let fileIdx = 0; fileIdx < filesInfo.length; fileIdx++) {
+            const fileData = filesInfo[fileIdx];
+            const positions = fileData.positions || [];
+            const fileName = fileData.name;
+            
+            // Фильтруем позиции для этого файла (ТЕ ЖЕ ПРАВИЛА)
+            const filteredPositions = positions.filter(shouldIncludeCode);
+            allFilteredPositions = allFilteredPositions.concat(filteredPositions);
+            
+            const notAllowed = filteredPositions.filter(item =>
+                (item.status === 'Нельзя применять' || item.isRestoration) &&
+                !(item.isText || item.is_text === 1)
+            );
+            
+            const warning = filteredPositions.filter(item => {
+                if (item.isText || item.is_text === 1) return false;
+                if (item.status === 'Нельзя применять' || item.isRestoration) return false;
+                if (item.status === 'Обратите внимание') return true;
+                return false;
+            });
+            
+            const textLines = filteredPositions.filter(item =>
+                item.isText || item.is_text === 1
+            );
+
+            totalNotAllowed += notAllowed.length;
+            totalWarning += warning.length;
+            totalTextLines += textLines.length;
+
+            // Если в файле нет проблем — пропускаем
+            if (notAllowed.length === 0 && warning.length === 0 && textLines.length === 0) {
+                continue;
+            }
+
+            // ========== ЗАГОЛОВОК ФАЙЛА ==========
+            text += `
+${'='.repeat(60)}
+📄 СМЕТА: ${fileName}
+${'='.repeat(60)}
+
+`;
+
+            // ========== БЛОК «Нельзя применять» ==========
+            if (notAllowed.length > 0) {
+                text += `Признак «Нельзя применить»
+Неправомерное применение для объектов отрасли «Образование» стоимостных нормативов, разработанных для объектов, к которым установлены специальные эксплуатационные требования, связанные с их функциональным назначением и конструктивным решением, включая объекты культурного наследия.
+
+`;
+                for (let i = 0; i < notAllowed.length; i++) {
+                    const item = notAllowed[i];
+                    const code = item.extractedCode || item.code || '—';
+                    const position = item.positionNumber || item.position_number || '—';
+                    const actual = getActualCoefficientIfExists(item);
+                    
+                    let line = `${i+1}. Шифр: ${code} (позиция ${position})`;
+                    if (actual !== null && actual > 1) {
+                        line += ` - применённый коэффициент ${actual.toString().replace('.', ',')}`;
+                    }
+                    
+                    let fullDescription = item.description || item.dbDescription || '';
+                    if (fullDescription && fullDescription !== '—') {
+                        let cleanDesc = fullDescription.replace(/^[⚠️✅ℹ️❌📝]\s*/, '').replace(/\s+/g, ' ').trim();
+                        if (cleanDesc && !isHeadingDescription(cleanDesc)) {
+                            line += `\n    ${cleanDesc}`;
+                        }
+                    }
+                    text += line + '\n';
+                }
+                text += '\n';
+            }
+
+            // ========== БЛОК «Требует внимания» ==========
+            if (warning.length > 0) {
+                if (notAllowed.length > 0) text += '\n';
+                text += `Признак «Требует внимания»
+Проверить обоснованность применения к стоимостным нормативам повышающих (и/или понижающих) коэффициентов, с учетом условий производства работ:
+
+`;
+                for (let i = 0; i < warning.length; i++) {
+                    const item = warning[i];
+                    const code = item.extractedCode || item.code || '—';
+                    const position = item.positionNumber || item.position_number || '—';
+                    const actual = getActualCoefficientIfExists(item);
+                    
+                    let line = `${i+1}. Шифр: ${code} (позиция ${position})`;
+                    if (actual !== null) {
+                        line += ` - применённый коэффициент ${actual.toString().replace('.', ',')}`;
+                    }
+                    
+                    let dbDescription = item.dbDescription || item.description || '';
+                    let cleanDesc = dbDescription.replace(/^[⚠️✅ℹ️❌📝]\s*/, '').replace(/\s+/g, ' ').trim();
+                    if (cleanDesc && cleanDesc !== '—' && cleanDesc !== '' && !isHeadingDescription(cleanDesc)) {
+                        line += `\n    ${cleanDesc}`;
+                    }
+                    text += line + '\n';
+                }
+                text += '\n';
+            }
+
+            // ========== БЛОК «Возможный риск» ==========
+            if (textLines.length > 0) {
+                if (notAllowed.length > 0 || warning.length > 0) text += '\n';
+                text += `Признак «Возможный риск»
+    В сметной документации обнаружено ${textLines.length} позиций, сформированных «по цене поставщика».
+    Заказчику необходимо дополнительно проверить в открытых источниках информацию об актуальной рыночной стоимости материальных ресурсов «по цене поставщика» (с учетом положений распоряжения Правительства Москвы от 16.05.2014 № 242-РП). В случае выявления завышения стоимости материального ресурса более чем на 25%, рекомендуется рассмотреть возможность снижения стоимости материального ресурса на основании п. 1 ч. 1 ст. 95 Закона о контрактной системе.
+    
+`;
+            }
+
+            // Итог по файлу
+            text += `Итого по смете "${fileName}": ❌ ${notAllowed.length} | ⚠️ ${warning.length} | 📝 ${textLines.length}\n\n`;
+        }
+
+        // ================================================================
+        // ========== ОБЩЕЕ ЗАКЛЮЧЕНИЕ (ТАКОЕ ЖЕ, КАК В copyFilteredCodes) ==========
+        // ================================================================
+        const hasNotAllowedOrWarning = totalNotAllowed > 0 || totalWarning > 0;
+        const hasOnlyPriceSupplier = totalTextLines > 0 && !hasNotAllowedOrWarning;
+
+        if (hasNotAllowedOrWarning) {
+            text += `\nВ связи с вышеизложенным Учреждению необходимо:
+
+`;
+            let пункт = 1;
+
+            if (totalNotAllowed > 0) {
+                text += `${пункт}. По признаку «Нельзя применить» в течение трех рабочих дней с даты получения данного письма рассчитать с учетом полученных замечаний стоимость работ по позициям смет, указанным в данном письме, и направить предварительный расчет стоимости работ по таким позициям смет в ГКУ СФК ДОНМ по форме, прилагаемой к письму.
+
+`;
+                пункт++;
+            }
+
+            if (totalWarning > 0) {
+                text += `${пункт}. По признаку «Требует внимания» обосновать/подтвердить применение/неприменение повышающих/понижающих коэффициентов, и в случае исправления расчётов стоимости работ направить предварительный расчет стоимости работ по таким позициям смет в ГКУ СФК ДОНМ по форме, прилагаемой к письму.
+
+`;
+                пункт++;
+            }
+
+            text += `${пункт}. Учесть выявленные недостатки при приемке и оплате работ по контракту.
+
+`;
+            пункт++;
+            text += `${пункт}. Предоставить в ГКУ СФК ДОНМ в течение 3-х рабочих дней информацию о принятых мерах.
+            
+`;
+            пункт++;
+            text += `${пункт}. После осуществления приемки выполненных работ по контракту предоставить в течение 3-х рабочих дней в ГКУ СФК ДОНМ акты о приемке выполненных работ по форме КС-2 в формате EXCEL.\n`;
+            text += `\nПриложение: Форма для заполнения в формате EXCEL.`;
+            
+        } else if (hasOnlyPriceSupplier) {
+            text += `\nВ связи с вышеизложенным Учреждению необходимо предоставить в ГКУ СФК ДОНМ в течение 3-х рабочих дней информацию о принятых мерах.`;
+        }
+
+        // ========== КОПИРОВАНИЕ ==========
+        if (navigator.clipboard && window.isSecureContext) {
+            await navigator.clipboard.writeText(text);
+        } else {
+            const textarea = document.createElement('textarea');
+            textarea.value = text;
+            textarea.style.position = 'fixed';
+            textarea.style.top = '-9999px';
+            textarea.style.left = '-9999px';
+            document.body.appendChild(textarea);
+            textarea.select();
+            document.execCommand('copy');
+            document.body.removeChild(textarea);
+        }
+
+        showSuccess(`Письмо по ${filesInfo.length} сметам скопировано (❌ ${totalNotAllowed}, ⚠️ ${totalWarning}, 📝 ${totalTextLines})`);
+
+    } catch (err) {
+        console.error('Ошибка копирования:', err);
+        showError('Не удалось скопировать текст');
+    }
+};
