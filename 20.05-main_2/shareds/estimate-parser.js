@@ -92,7 +92,334 @@ const PARSER_CONFIG = {
         totalKeywords: ['всего', 'итого', 'итог', 'ндс', 'всего по смете', 'всего с ндс']
     }
 };
+// ==================== РАСШИРЕННАЯ КОНФИГУРАЦИЯ КОЛОНОК ====================
+const COLUMN_DEFINITIONS = {
+    position: {
+        priority: 3,
+        exact: ['№ п/п', '№№ п/п', 'Поз.', '№', 'п/п', 'Позиция'],
+        patterns: [
+            /^№\s*п\/п/i,
+            /^поз/i,
+            /^№$/i
+        ],
+        fallback: 0
+    },
+    
+    code: {
+        priority: 5,
+        exact: [
+            'Шифр', 
+            'Шифр расценки', 
+            'Код', 
+            'Норматив', 
+            'Обоснование', 
+            'Шифр расценки и коды ресурсов'
+        ],
+        patterns: [
+            /шифр/i,
+            /код/i,
+            /норматив/i,
+            /обоснование/i,
+            /расценк/i
+        ],
+        fallback: 1
+    },
+    
+    name: {
+        priority: 4,
+        exact: [
+            'Наименование', 
+            'Наименование работ', 
+            'Наименование работ и затрат', 
+            'Работы',
+            'Наименование работ и затрат'
+        ],
+        patterns: [
+            /наименование/i,
+            /работ/i,
+            /затрат/i,
+            /описание/i
+        ],
+        fallback: 2
+    },
+    
+    unit: {
+        priority: 4,
+        exact: ['Ед. изм.', 'Единица измерения', 'Единица'],
+        patterns: [
+            /ед\.?\s*изм/i,
+            /единиц/i,
+            /измерени/i
+        ],
+        fallback: 3
+    },
+    
+    quantity: {
+        priority: 4,
+        exact: ['Кол-во', 'Количество', 'Объем', 'Кол-во единиц'],
+        patterns: [
+            /кол-во/i,
+            /количество/i,
+            /объём/i,
+            /объем/i
+        ],
+        fallback: 4
+    },
+    
+    price: {
+        priority: 4,
+        exact: ['Цена', 'Цена за ед.', 'Стоимость ед.', 'Расценка', 'Цена на ед. изм. руб.'],
+        patterns: [
+            /цена/i,
+            /стоим/i,
+            /расценк/i
+        ],
+        fallback: 5
+    },
+    
+    coefficient: {
+        priority: 6,
+        exact: [
+            'Поправочные коэффициенты',
+            'Попра-вочные коэфф.',
+            'Коэффициент',
+            'Коэф.',
+            'Поправка',
+            'Коэфф.',
+            'Поправоч. коэфф.'
+        ],
+        patterns: [
+            /поправочн/i,
+            /коэфф/i,
+            /коэф\./i,
+            /поправк/i,
+            /зимн/i,
+            /удорож/i,
+            /пересчет/i,
+            /пересчёт/i
+        ],
+        fallback: 6,
+        searchNames: [
+            'поправочные коэффициенты',
+            'коэффициент',
+            'коэфф.'
+        ]
+    },
+    
+    amount: {
+        priority: 5,
+        exact: [
+            'ВСЕГО затрат, руб.',
+            'Итого',
+            'Всего',
+            'Сумма',
+            'Затраты',
+            'Всего затрат'
+        ],
+        patterns: [
+            /всего/i,
+            /итого/i,
+            /сумма/i,
+            /затрат/i,
+            /всего\s+затрат/i
+        ],
+        fallback: 9
+    }
+};
 
+// ==================== ФУНКЦИИ ПОИСКА КОЛОНОК ====================
+
+/**
+ * УНИВЕРСАЛЬНАЯ ФУНКЦИЯ ПОИСКА КОЛОНОК
+ * Находит колонку по точному совпадению, затем по паттерну
+ */
+function detectColumn(data, columnDef, headerRows) {
+    const { exact, patterns, fallback, priority } = columnDef;
+    
+    log(`[detectColumn] Поиск колонки с приоритетом ${priority}...`);
+    
+    // ШАГ 1: Ищем по ТОЧНОМУ совпадению в заголовках
+    for (const rowIdx of headerRows) {
+        const row = data[rowIdx];
+        if (!row) continue;
+        
+        for (let col = 0; col < Math.min(row.length, 20); col++) {
+            const cell = String(row[col] || '').trim();
+            
+            // Проверяем точные совпадения
+            for (const exactName of exact) {
+                if (cell === exactName || cell === exactName.toUpperCase()) {
+                    log(`✅ Найдено ТОЧНОЕ совпадение: колонка ${col+1} (${String.fromCharCode(65+col)}) = "${cell}"`);
+                    return col;
+                }
+            }
+        }
+    }
+    
+    // ШАГ 2: Ищем по ПАТТЕРНАМ в заголовках
+    for (const rowIdx of headerRows) {
+        const row = data[rowIdx];
+        if (!row) continue;
+        
+        for (let col = 0; col < Math.min(row.length, 20); col++) {
+            const cell = String(row[col] || '').trim();
+            
+            for (const pattern of patterns) {
+                if (pattern.test(cell)) {
+                    log(`✅ Найдено по ПАТТЕРНУ: колонка ${col+1} (${String.fromCharCode(65+col)}) = "${cell}"`);
+                    return col;
+                }
+            }
+        }
+    }
+    
+    // ШАГ 3: Если не нашли в заголовках - ищем по содержимому
+    // (только для важных колонок с высоким приоритетом)
+    if (priority >= 5) {
+        const foundCol = detectByContent(data, columnDef, headerRows);
+        if (foundCol !== null) {
+            return foundCol;
+        }
+    }
+    
+    // ШАГ 4: Возвращаем значение по умолчанию
+    log(`⚠️ Колонка НЕ НАЙДЕНА → используется fallback: колонка ${fallback+1}`);
+    return fallback;
+}
+
+/**
+ * ПОИСК ПО СОДЕРЖИМОМУ
+ */
+function detectByContent(data, columnDef, headerRows) {
+    const startRow = headerRows.length > 0 ? Math.max(...headerRows) + 1 : 25;
+    
+    // Для коэффициентов: ищем числа от 0.01 до 100, не равные 1
+    if (columnDef === COLUMN_DEFINITIONS.coefficient) {
+        let bestCol = null;
+        let maxCount = 0;
+        
+        for (let col = 5; col < 12; col++) {
+            let count = 0;
+            let sampleValues = [];
+            
+            for (let i = startRow; i < Math.min(startRow + 50, data.length); i++) {
+                const row = data[i];
+                if (!row) continue;
+                const val = parseNumberWithComma(row[col]);
+                if (val !== null && val > 0.01 && val < 100 && val !== 1) {
+                    count++;
+                    if (sampleValues.length < 3) sampleValues.push(val);
+                }
+            }
+            
+            if (count > maxCount) {
+                maxCount = count;
+                bestCol = col;
+            }
+        }
+        
+        if (bestCol !== null && maxCount >= 3) {
+            log(`✅ Найдена колонка коэффициентов по содержимому: ${bestCol+1} (найдено ${maxCount} значений)`);
+            return bestCol;
+        }
+    }
+    
+    // Для сумм: ищем большие числа (> 1000)
+    if (columnDef === COLUMN_DEFINITIONS.amount) {
+        let bestCol = null;
+        let maxSum = 0;
+        
+        for (let col = 8; col < 15; col++) {
+            let sum = 0;
+            let count = 0;
+            
+            for (let i = startRow; i < Math.min(startRow + 50, data.length); i++) {
+                const row = data[i];
+                if (!row) continue;
+                const val = parseNumberWithComma(row[col]);
+                if (val !== null && val > 1000) {
+                    sum += val;
+                    count++;
+                }
+            }
+            
+            if (sum > maxSum && count >= 3) {
+                maxSum = sum;
+                bestCol = col;
+            }
+        }
+        
+        if (bestCol !== null && maxSum > 10000) {
+            log(`✅ Найдена колонка суммы по содержимому: ${bestCol+1} (сумма: ${maxSum.toFixed(2)})`);
+            return bestCol;
+        }
+    }
+    
+    return null;
+}
+
+/**
+ * ОПРЕДЕЛЯЕТ ВСЕ КОЛОНКИ
+ */
+function detectAllColumns(data) {
+    logSection('ОПРЕДЕЛЕНИЕ ВСЕХ КОЛОНОК');
+    
+    // Находим строки заголовков
+    const headerRows = findHeaderRows(data);
+    
+    if (headerRows.length === 0) {
+        log('⚠️ Строки заголовков не найдены! Используем значения по умолчанию');
+        return {
+            columns: {
+                position: 0,
+                code: 1,
+                name: 2,
+                unit: 3,
+                quantity: 4,
+                price: 5,
+                coefficient: 6,
+                amount: 9
+            },
+            headerRows: [],
+            startRow: 25
+        };
+    }
+    
+    const lastHeaderRow = Math.max(...headerRows);
+    const startRow = findDataStartRow(data, headerRows);
+    
+    // Определяем каждую колонку
+    const columns = {
+        position: detectColumn(data, COLUMN_DEFINITIONS.position, headerRows),
+        code: detectColumn(data, COLUMN_DEFINITIONS.code, headerRows),
+        name: detectColumn(data, COLUMN_DEFINITIONS.name, headerRows),
+        unit: detectColumn(data, COLUMN_DEFINITIONS.unit, headerRows),
+        quantity: detectColumn(data, COLUMN_DEFINITIONS.quantity, headerRows),
+        price: detectColumn(data, COLUMN_DEFINITIONS.price, headerRows),
+        coefficient: detectColumn(data, COLUMN_DEFINITIONS.coefficient, headerRows),
+        amount: detectColumn(data, COLUMN_DEFINITIONS.amount, headerRows)
+    };
+    
+    // Логируем результат
+    log('📊 ИТОГОВАЯ СТРУКТУРА КОЛОНОК:');
+    const colInfo = [];
+    for (const [name, index] of Object.entries(columns)) {
+        const letter = String.fromCharCode(65 + index);
+        colInfo.push({
+            колонка: name,
+            индекс: index + 1,
+            буква: letter
+        });
+    }
+    logTable(colInfo, ['колонка', 'индекс', 'буква']);
+    
+    return {
+        columns,
+        headerRows,
+        startRow,
+        lastHeaderRow
+    };
+}
 // ==================== БАЗОВЫЕ УТИЛИТЫ ====================
 
 function parseNumber(value) {
@@ -309,10 +636,15 @@ function findHeaderRows(data) {
     logSection('ПОИСК СТРОК ЗАГОЛОВКОВ');
     
     const headerRows = [];
-    const headerKeywords = PARSER_CONFIG.universal.headerKeywords;
+    const allKeywords = [
+        '№', 'п/п', 'шифр', 'расценки', 'код', 'ресурс',
+        'наименование', 'работ', 'затрат', 'ед', 'изм', 'единица',
+        'кол-во', 'количество', 'цена', 'стоимость', 'поправоч',
+        'коэф', 'коэффициент', 'зимн', 'удорож', 'пересчет',
+        'всего', 'итого'
+    ];
     
-    log(`Поиск заголовков в первых 50 строках...`);
-    
+    // Ищем строки, где есть несколько ключевых слов
     for (let i = 0; i < Math.min(50, data.length); i++) {
         const row = data[i];
         if (!row) continue;
@@ -322,8 +654,12 @@ function findHeaderRows(data) {
         
         // Проверяем первые 10 колонок
         for (let col = 0; col < Math.min(row.length, 10); col++) {
-            const cell = String(row[col] || '').toLowerCase();
-            for (const kw of headerKeywords) {
+            const cell = String(row[col] || '').toLowerCase().trim();
+            
+            // Пропускаем пустые ячейки
+            if (cell === '') continue;
+            
+            for (const kw of allKeywords) {
                 if (cell.includes(kw)) {
                     matchCount++;
                     if (!matchedKeywords.includes(kw)) matchedKeywords.push(kw);
@@ -332,14 +668,10 @@ function findHeaderRows(data) {
             }
         }
         
-        // Если нашли хотя бы 2 ключевых слова в строке - это строка заголовка
-        if (matchCount >= 2) {
+        // Если нашли 3+ ключевых слова - это строка заголовка
+        if (matchCount >= 3) {
             headerRows.push(i);
             log(`Строка ${i+1}: найдено ${matchCount} ключевых слов: ${matchedKeywords.join(', ')}`);
-            
-            // Показываем содержимое строки
-            const rowPreview = row.slice(0, 10).map(c => String(c || '').substring(0, 20)).join(' | ');
-            log(`  Содержимое: ${rowPreview}`);
         }
     }
     
@@ -565,13 +897,11 @@ function isPositionNumber(str) {
     const trimmed = String(str).trim();
     if (trimmed === '') return false;
     
-    const pattern = /^\d+(\.\d+)*$/;
+    // Поддерживаем и точку, и запятую как разделитель
+    // Например: 1, 1.1, 1,1, 1.11, 1,11, 1.1.1, 1,1,1
+    const pattern = /^\d+([,.]\d+)*$/;
     const result = pattern.test(trimmed);
     const hasLetters = /[а-яА-Яa-zA-Z]/.test(trimmed);
-    
-    if (result && !hasLetters) {
-        log(`[isPositionNumber] ✅ "${trimmed}" → номер позиции`);
-    }
     
     return result && !hasLetters;
 }
@@ -967,10 +1297,12 @@ if (coeffCol === -1) {
             const codeResult = findCodeForPosition(data, i, codeCol);
             
             // ========== ПОИСК НОМЕРА ПОЗИЦИИ ==========
-            const positionValue = row[positionCol] ? String(row[positionCol]).trim() : '';
-            const hasPositionNumber = positionValue && isPositionNumber(positionValue);
-            const positionNumber = hasPositionNumber ? positionValue : String(positionCounter);
-            log(`  Номер позиции: "${positionNumber}" (${hasPositionNumber ? 'из ячейки' : 'автонумерация'})`);
+// ========== ПОИСК НОМЕРА ПОЗИЦИИ ==========
+// Номер позиции берётся ТОЛЬКО из файла, автонумерация НЕ используется
+const positionValue = row[positionCol] ? String(row[positionCol]).trim() : '';
+const hasPositionNumber = positionValue && isPositionNumber(positionValue);
+const positionNumber = hasPositionNumber ? positionValue : '';
+log(`  Номер позиции: "${positionNumber}" (${hasPositionNumber ? 'из ячейки' : 'не найден'})`);
             
             // ========== ПОИСК КОЭФФИЦИЕНТА ==========
             const coeffResult = findCoefficientForPosition(data, i, coeffCol);
@@ -1467,5 +1799,9 @@ module.exports = {
     findCodeForPosition,
     log,
     logSection,
-    logTable
+    logTable,
+    COLUMN_DEFINITIONS,
+    detectColumn,
+    detectByContent,
+    detectAllColumns
 };

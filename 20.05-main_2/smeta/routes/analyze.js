@@ -87,10 +87,10 @@ function checkInvalidCodeString(str) {
     }
     
     // Длинный текст (>50 символов)
-    if (trimmed.length > 50) {
+    /*if (trimmed.length > 50) {
         return { isInvalid: true, reason: `Слишком длинная строка (>50 символов): "${trimmed.substring(0, 50)}..." - техническое описание` };
     }
-    
+    */
     // Одиночные цифры: "1", "2", "3"
     if (/^\d$/.test(trimmed)) {
         return { isInvalid: true, reason: `Одиночная цифра "${trimmed}" - не может быть шифром расценки` };

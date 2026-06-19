@@ -181,17 +181,25 @@ searchCoefficientLines = PARSER_CONFIG.universal.searchCoefficientLines || 7;
     
    
     
-    for (let idx = 0; idx < positionRows.length; idx++) {
-        const currentRow = positionRows[idx];
-        const nextPositionRow = positionRows[idx + 1] ?? null;
-        const row = data[currentRow];
+for (let idx = 0; idx < positionRows.length; idx++) {
+    const currentRow = positionRows[idx];
+    const nextPositionRow = positionRows[idx + 1] ?? null;
+    const row = data[currentRow];
+    
+    if (!row) continue;
+    
+const positionValue = row[positionCol] ? String(row[positionCol]).trim() : '';
+// Нормализуем номер: заменяем запятую на точку для единообразия
+let positionNumber = '';
+if (positionValue && isPositionNumber(positionValue)) {
+    // Заменяем запятую на точку для единообразия
+    positionNumber = positionValue.replace(',', '.');
+}
+    const rowNumber = currentRow + 1;
+    
+    // Получаем значение из колонки шифра
+    const rawCell = row[codeCol];
         
-        if (!row) continue;
-        
-        const positionNumber = normalizePositionNumber(row[positionCol]);
-        const rowNumber = currentRow + 1;
-        
-        const rawCell = row[codeCol];
         if (!rawCell && rawCell !== 0) continue;
         
         const fullCell = String(rawCell).trim();

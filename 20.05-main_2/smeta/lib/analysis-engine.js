@@ -71,56 +71,69 @@ async function performAnalysis(filePath, originalName, userId, isRevised, projec
     const data = xlsx.utils.sheet_to_json(sheet, { header: 1, defval: '' });
     
     // ==================== УНИВЕРСАЛЬНОЕ ОПРЕДЕЛЕНИЕ КОЛОНОК ====================
-    const headerRows = findHeaderRows(data);
-    let positionCol, codeCol, coeffCol, amountCol, startRow, searchCoefficientLines;
-
-    // ПРИНУДИТЕЛЬНО: коэффициенты всегда из колонки G (индекс 6)
-    coeffCol = 6;
-
-    if (headerRows.length > 0) {
-        const detectedColumns = detectColumnsFromMultiRowHeader(data, headerRows);
-        const lastHeaderRow = Math.max(...headerRows);
-        
-        positionCol = detectedColumns.position !== -1 ? detectedColumns.position : detectPositionColumn(data, lastHeaderRow + 1);
-        codeCol = detectedColumns.code !== -1 ? detectedColumns.code : detectCodeColumn(data, lastHeaderRow + 1);
-        amountCol = detectAmountColumnUniversal(data, headerRows);
-        startRow = findDataStartRow(data, headerRows);
-    } else {
-        startRow = 27;
-        positionCol = detectPositionColumn(data, startRow);
-        codeCol = detectCodeColumn(data, startRow);
-        amountCol = detectAmountColumnUniversal(data, []);
-    }
-
-    searchCoefficientLines = PARSER_CONFIG.universal.searchCoefficientLines || 7;
+    // Используем новую функцию detectAllColumns для автоматического определения
+    const detected = detectAllColumns(data);
     
-    // Название сметы
+    const positionCol = detected.columns.position;
+    const codeCol = detected.columns.code;
+    const coeffCol = detected.columns.coefficient;
+    const amountCol = detected.columns.amount;
+    const startRow = detected.startRow;
+    const headerRows = detected.headerRows;
+    
+    // Количество строк для поиска коэффициента ниже позиции
+    const searchCoefficientLines = PARSER_CONFIG.universal.searchCoefficientLines || 7;
+    
+    // Логируем определённые колонки
+    logSection('ОПРЕДЕЛЁННЫЕ КОЛОНКИ');
+    log(`📌 Позиция: колонка ${positionCol+1} (${String.fromCharCode(65+positionCol)})`);
+    log(`🔑 Шифр: колонка ${codeCol+1} (${String.fromCharCode(65+codeCol)})`);
+    log(`📊 Коэффициент: колонка ${coeffCol+1} (${String.fromCharCode(65+coeffCol)})`);
+    log(`💰 Сумма: колонка ${amountCol+1} (${String.fromCharCode(65+amountCol)})`);
+    log(`▶️ Начало данных: строка ${startRow+1}`);
+    log(`📋 Строк заголовков: ${headerRows.map(r => r+1).join(', ')}`);
+    
+    // Название сметы (улучшенный поиск)
     let estimateName = '';
+    const nameKeywords = ['смета', 'расчёт', 'расчет', 'локальная смета', 'сметный расчет'];
+    
     for (let i = 0; i < Math.min(30, data.length); i++) {
         if (data[i] && data[i][0]) {
             const cellText = String(data[i][0]).trim();
-            if (cellText.length > 5 && cellText.length < 200 && 
-                (cellText.toLowerCase().includes('смета') || cellText.toLowerCase().includes('расчёт'))) {
-                estimateName = cellText;
-                break;
+            if (cellText.length > 5 && cellText.length < 200) {
+                const lowerText = cellText.toLowerCase();
+                if (nameKeywords.some(kw => lowerText.includes(kw))) {
+                    estimateName = cellText;
+                    break;
+                }
             }
         }
     }
-    if (!estimateName && data.length > 14 && data[14] && data[14][0]) {
-        estimateName = String(data[14][0]).trim();
+    
+    // Если не нашли по ключевым словам, берём первую непустую строку
+    if (!estimateName) {
+        for (let i = 0; i < Math.min(20, data.length); i++) {
+            if (data[i] && data[i][0]) {
+                const cellText = String(data[i][0]).trim();
+                if (cellText.length > 5 && cellText.length < 200) {
+                    estimateName = cellText;
+                    break;
+                }
+            }
+        }
     }
     
-    // Итоговая сумма
+    // Итоговая сумма (улучшенный поиск)
     const totalAmountInfo = extractTotalAmount(data, amountCol);
     const totalAmount = totalAmountInfo.totalAmount || 0;
     const foundRow = totalAmountInfo.foundRow;
     
-    // Индекс коэффициентов
+    // Индекс коэффициентов (построение карты для быстрого поиска)
     const coefficientIndex = buildCoefficientIndex(data, coeffCol);
     
-    // Сбор позиций
+    // ==================== СБОР ПОЗИЦИЙ ====================
     const positionRows = [];
-    const END_PHRASES = ['составил', 'проверил', 'начальник', 'главный инженер', 'руководитель'];
+    const END_PHRASES = ['составил', 'проверил', 'начальник', 'главный инженер', 'руководитель', 'подпись'];
     
     for (let i = startRow; i < data.length; i++) {
         const row = data[i];
@@ -129,23 +142,38 @@ async function performAnalysis(filePath, originalName, userId, isRevised, projec
         const firstCell = row[0] ? String(row[0]).toLowerCase() : '';
         const fullRowText = row.map(cell => String(cell || '').toLowerCase()).join(' ');
         
+        // Проверка на конец документа
         const isDocumentEnd = END_PHRASES.some(phrase => 
             firstCell.includes(phrase) || fullRowText.includes(phrase)
         );
         
         if (isDocumentEnd) {
+            log(`Достигнут конец документа на строке ${i+1}`);
             break;
         }
         
+        // Пропускаем строки-заголовки
         if (firstCell && isHeaderRow(firstCell)) continue;
         
+        // Проверяем, является ли строка позицией
         const positionValue = row[positionCol];
-        if (positionValue && isPositionNumber(positionValue)) {
+        const codeValue = row[codeCol] ? String(row[codeCol]).trim() : '';
+        
+        // Позиция определяется по:
+        // 1. Наличию номера позиции в колонке position
+        // 2. ИЛИ наличию шифра в колонке code (если номер позиции пустой)
+        const hasPosition = positionValue && isPositionNumber(positionValue);
+        const hasCode = codeValue && /^\d+\.\d+/.test(codeValue);
+        
+        if (hasPosition || hasCode) {
             positionRows.push(i);
+            log(`Найдена позиция в строке ${i+1}: position="${positionValue}", code="${codeValue.substring(0, 20)}..."`);
         }
     }
     
-    // Результаты анализа
+    log(`Всего найдено позиций: ${positionRows.length}`);
+    
+    // ==================== АНАЛИЗ КАЖДОЙ ПОЗИЦИИ ====================
     const results = [];
     const unknownSet = new Set();
     const matchTypeCount = {
@@ -167,6 +195,7 @@ async function performAnalysis(filePath, originalName, userId, isRevised, projec
     const sessionCodeCache = new Map();
     const COEFF_TOLERANCE = 0.01;
     let textLines = 0;
+    let skippedInvalidCodes = 0;
     
     for (let idx = 0; idx < positionRows.length; idx++) {
         const currentRow = positionRows[idx];
@@ -178,11 +207,15 @@ async function performAnalysis(filePath, originalName, userId, isRevised, projec
         const positionNumber = normalizePositionNumber(row[positionCol]);
         const rowNumber = currentRow + 1;
         
+        // Получаем значение из колонки шифра
         const rawCell = row[codeCol];
-        if (!rawCell && rawCell !== 0) continue;
+        if (rawCell === undefined || rawCell === null) continue;
         
         const fullCell = String(rawCell).trim();
-        if (!fullCell || fullCell === '9999990001') continue;
+        if (!fullCell || fullCell === '9999990001') {
+            skippedInvalidCodes++;
+            continue;
+        }
         
         // ИЗВЛЕКАЕМ КОД ИЗ СТРОКИ
         const codeData = extractCodeFromStrings(fullCell);
@@ -225,7 +258,7 @@ async function performAnalysis(filePath, originalName, userId, isRevised, projec
             continue;
         }
         
-        // Поиск коэффициента
+        // ==================== ПОИСК КОЭФФИЦИЕНТА ====================
         let actualCoefficient = null;
         let coeffSearchLimit = searchCoefficientLines;
         
@@ -241,10 +274,14 @@ async function performAnalysis(filePath, originalName, userId, isRevised, projec
                 actualCoefficient = Math.round(actualCoefficient * 100) / 100;
             }
         } else {
+            // Дополнительный поиск в строке (если коэффициент в той же строке, но не попал в индекс)
             for (let offset = 1; offset <= coeffSearchLimit; offset++) {
                 const checkRow = currentRow + offset;
                 if (coefficientIndex.has(checkRow)) {
                     actualCoefficient = coefficientIndex.get(checkRow);
+                    if (actualCoefficient !== null && actualCoefficient !== 1) {
+                        actualCoefficient = Math.round(actualCoefficient * 100) / 100;
+                    }
                     break;
                 }
             }
@@ -253,10 +290,10 @@ async function performAnalysis(filePath, originalName, userId, isRevised, projec
         // Если коэффициент не найден, считаем его = 1
         const effectiveActual = (actualCoefficient === null || actualCoefficient === 0) ? 1 : actualCoefficient;
         
-        // Поиск в БД
+        // ==================== ПОИСК В БД ====================
         const found = await codesDb.findHierarchicalMatch(extractedCode, sessionCodeCache);
         
-        // Определение статуса
+        // ==================== ОПРЕДЕЛЕНИЕ СТАТУСА ====================
         let status = 'Доступен';
         let description = '';
         let matchType = 'none';
@@ -266,7 +303,6 @@ async function performAnalysis(filePath, originalName, userId, isRevised, projec
         let expectedCoefficient = null;
         let coefficientMatch = null;
         let isRestoration = false;
-        let showInWarning = false;
         let category = 'ok';
         
         const isRestorationCode = (found && found.matchType === 'restoration') || 
@@ -294,49 +330,40 @@ async function performAnalysis(filePath, originalName, userId, isRevised, projec
             statusCounts.notFound++;
             status = 'НЕ НАЙДЕН';
             description = 'Код отсутствует в базе данных';
+            unknownSet.add(extractedCode);
         }
         
-        // ==================== ИСПРАВЛЕННАЯ ЛОГИКА ОПРЕДЕЛЕНИЯ ПРОБЛЕМ ====================
-        
+        // ==================== ЛОГИКА ОПРЕДЕЛЕНИЯ ПРОБЛЕМ ====================
         // Случай 1: Реставрационные работы
         if (isRestorationCode) {
             category = 'notallowed';
             status = 'Нельзя применять';
             description = 'Реставрационные работы (отделы 51-59). Применение запрещено.';
-            showInWarning = true;
             statusCounts.notAllowed++;
         } 
         // Случай 2: Запрещённый код
         else if (isForbidden) {
             category = 'notallowed';
             status = 'Нельзя применять';
-            showInWarning = true;
+            description = found?.description || 'Применение запрещено';
             statusCounts.notAllowed++;
         } 
-        // Случай 3: Есть ожидаемый коэффициент в БД (САМЫЙ ВАЖНЫЙ СЛУЧАЙ)
+        // Случай 3: Есть ожидаемый коэффициент в БД
         else if (hasDbCoefficient && expectedCoefficient !== null) {
-            // Сравниваем фактический коэффициент с ожидаемым из БД
-            // Неважно, больше 1 или меньше 1 - сравниваем с БД!
             if (Math.abs(effectiveActual - expectedCoefficient) <= COEFF_TOLERANCE) {
-                // Коэффициент соответствует ожидаемому
                 coefficientMatch = true;
                 coefficientMatches++;
                 description = `✅ Коэффициент ${formatNumber(effectiveActual)} соответствует ожидаемому (${formatNumber(expectedCoefficient)})`;
                 category = 'ok';
                 status = found?.status || 'Доступен';
-                showInWarning = false;
             } else {
-                // Коэффициент НЕ соответствует ожидаемому
                 coefficientMatch = false;
                 coefficientMismatches++;
-                if (effectiveActual < expectedCoefficient) {
-                    description = ``;
-                } else {
-                    description = ``;
-                }
+                const diff = effectiveActual - expectedCoefficient;
+                const sign = diff > 0 ? 'выше' : 'ниже';
+                description = `⚠️ Коэффициент ${formatNumber(effectiveActual)} ${sign} ожидаемого (${formatNumber(expectedCoefficient)}) на ${Math.abs(diff).toFixed(2)}`;
                 category = 'warning';
                 status = 'Обратите внимание';
-                showInWarning = true;
             }
         } 
         // Случай 4: Нет ожидаемого коэффициента в БД, но коэффициент > 1
@@ -345,15 +372,13 @@ async function performAnalysis(filePath, originalName, userId, isRevised, projec
             status = 'Обратите внимание';
             coefficientMatch = false;
             coefficientMismatches++;
-            description = ``;
-            showInWarning = true;
+            description = `⚠️ Коэффициент ${formatNumber(effectiveActual)} применён без обоснования (отсутствует в БД)`;
         } 
         // Случай 5: Нет ожидаемого коэффициента в БД, коэффициент < 1 (понижающий)
         else if (effectiveActual < 1) {
             category = 'ok';
             status = 'Доступен';
-            description = ``;
-            showInWarning = false;
+            description = `ℹ️ Понижающий коэффициент ${formatNumber(effectiveActual)} (проверьте обоснованность)`;
             coefficientMatch = null;
         } 
         // Случай 6: Проверка обязательного коэффициента
@@ -363,18 +388,20 @@ async function performAnalysis(filePath, originalName, userId, isRevised, projec
                 status = 'Обратите внимание';
                 coefficientMatch = false;
                 coefficientMismatches++;
-                description = ``;
-                showInWarning = true;
+                description = `⚠️ Обязательный коэффициент ${formatNumber(effectiveActual)} не соответствует ожидаемому (${formatNumber(expectedCoefficient)})`;
             } else {
                 coefficientMatch = true;
                 coefficientMatches++;
+                description = `✅ Обязательный коэффициент ${formatNumber(effectiveActual)} соответствует ожидаемому`;
             }
         } 
         // Случай 7: Всё остальное (норма)
         else {
             category = 'ok';
             status = found ? (status || 'Доступен') : 'НЕ НАЙДЕН';
-            showInWarning = false;
+            if (!found) {
+                description = 'Код отсутствует в базе данных';
+            }
         }
         
         // Подсчёт статистики по категориям
@@ -388,7 +415,7 @@ async function performAnalysis(filePath, originalName, userId, isRevised, projec
             statusCounts.notFound++;
         }
         
-        // Добавляем результат
+        // ==================== ДОБАВЛЯЕМ РЕЗУЛЬТАТ ====================
         results.push({
             code: fullCell,
             extractedCode: extractedCode,
@@ -414,11 +441,22 @@ async function performAnalysis(filePath, originalName, userId, isRevised, projec
         });
     }
     
+    // ==================== СТАТИСТИКА ====================
     const foundCount = results.filter(r => r.found && !r.isText).length;
     const notFoundCount = results.filter(r => !r.found && !r.isText && !r.isRestoration).length;
     const problemResults = results.filter(r => r.category === 'warning' || r.category === 'notallowed');
     
-    // Сохранение в БД
+    logSection('СТАТИСТИКА АНАЛИЗА');
+    log(`📊 Всего позиций: ${results.length}`);
+    log(`📊 Найдено в БД: ${foundCount}`);
+    log(`📊 Не найдено: ${notFoundCount}`);
+    log(`📊 Текстовые строки: ${textLines}`);
+    log(`📊 Пропущено некорректных кодов: ${skippedInvalidCodes}`);
+    log(`📊 Коэффициенты: совпало ${coefficientMatches}, не совпало ${coefficientMismatches}`);
+    log(`📊 Предупреждений: ${statusCounts.warning}`);
+    log(`📊 Запрещено: ${statusCounts.notAllowed}`);
+    
+    // ==================== СОХРАНЕНИЕ В БД ====================
     await logsDb.createSession(sessionId, {
         user: { fullname: user.fullname, institution: user.institution },
         ip: ip,
@@ -447,6 +485,7 @@ async function performAnalysis(filePath, originalName, userId, isRevised, projec
     
     await logsDb.addCodeDetailsBatch(sessionId, results);
     
+    // ==================== ВОЗВРАТ РЕЗУЛЬТАТА ====================
     return {
         sessionId: sessionId,
         results: results,
@@ -478,13 +517,14 @@ async function performAnalysis(filePath, originalName, userId, isRevised, projec
         totalAmount: totalAmount,
         totalAmountFormatted: totalAmount ? totalAmount.toLocaleString('ru-RU', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : null,
         totalAmountRow: foundRow,
-        checkMode: 'universal',
+        checkMode: 'universal_auto_detect',
         detectedColumns: {
             positionCol: positionCol + 1,
             codeCol: codeCol + 1,
             coeffCol: coeffCol + 1,
             amountCol: amountCol + 1,
-            startRow: startRow + 1
+            startRow: startRow + 1,
+            headerRows: headerRows.map(r => r + 1)
         }
     };
 }
