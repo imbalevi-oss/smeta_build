@@ -2,7 +2,7 @@
 
 module.exports = {
   PORTS: {
-    SMETA: process.env.SMETA_PORT || 4996,
+    SMETA: process.env.SMETA_PORT || 4997,
     SMETA_A: process.env.SMETA_A_PORT || 4998,
     PDF_LOADER: process.env.PDF_LOADER_PORT || 4999
   },

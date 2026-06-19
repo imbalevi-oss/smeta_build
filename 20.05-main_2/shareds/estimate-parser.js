@@ -594,33 +594,24 @@ function isPureText(str) {
 // ==================== ПОИСК КОЭФФИЦИЕНТОВ ====================
 
 function findCoefficientForPosition(data, rowIndex, coeffCol, maxSearchLines = 3) {
-    log(`[findCoeff] Поиск коэффициента для строки ${rowIndex+1}, колонка ${coeffCol+1} (${String.fromCharCode(65+coeffCol)})`);
+    const log = (msg) => { /* ... */ };
     
     // Проверяем текущую строку
     const currentRow = data[rowIndex];
     if (currentRow && currentRow[coeffCol] !== undefined && currentRow[coeffCol] !== null) {
         const rawValue = String(currentRow[coeffCol]).trim();
         if (rawValue !== '') {
-            // Очищаем от лишних символов
-            let cleanValue = rawValue;
-            cleanValue = cleanValue.replace(/^[=*\s]+/, ''); // убираем =, *, пробелы в начале
-            cleanValue = cleanValue.replace(/\s/g, '');
-            
-            const parsed = parseFloat(cleanValue.replace(',', '.'));
-            
-            // ✅ ИСПРАВЛЕНО: убрано ограничение < 100
-            if (!isNaN(parsed) && parsed !== 0 && parsed !== 1 && parsed > 0.01) {
-                const rounded = Math.round(parsed * 100) / 100;
-                log(`[findCoeff] ✅ Найден в текущей строке: ${rounded} (raw: "${rawValue}")`);
+            const result = extractCoefficient(rawValue);
+            if (result.found) {
                 return {
-                    value: rounded,
+                    value: result.value,
                     found: true,
                     offset: 0,
                     rowIndex: rowIndex,
-                    rawValue: rawValue
+                    rawValue: rawValue,
+                    originalValue: result.originalValue
                 };
             }
-            log(`[findCoeff] Текущая строка: "${rawValue}" → не коэффициент (${parsed})`);
         }
     }
     
@@ -637,48 +628,138 @@ function findCoefficientForPosition(data, rowIndex, coeffCol, maxSearchLines = 3
         if (checkCodeCell !== '') {
             const checkExtracted = extractCodeFromStrings(checkCodeCell);
             if (checkExtracted.code || checkExtracted.isTextPosition) {
-                log(`[findCoeff] Достигнут конец позиции на строке ${checkRowIdx+1} (новый шифр/текст)`);
                 break;
             }
         }
         
-        // Проверяем коэффициент
         if (checkRow[coeffCol] !== undefined && checkRow[coeffCol] !== null) {
             const rawValue = String(checkRow[coeffCol]).trim();
             if (rawValue !== '') {
-                // Очищаем от лишних символов
-                let cleanValue = rawValue;
-                cleanValue = cleanValue.replace(/^[=*\s]+/, ''); // убираем =, *, пробелы в начале
-                cleanValue = cleanValue.replace(/\s/g, '');
-                
-                const parsed = parseFloat(cleanValue.replace(',', '.'));
-                
-                // ✅ ИСПРАВЛЕНО: убрано ограничение < 100
-                if (!isNaN(parsed) && parsed !== 0 && parsed !== 1 && parsed > 0.01) {
-                    const rounded = Math.round(parsed * 100) / 100;
-                    log(`[findCoeff] ✅ Найден на ${offset} строк ниже: ${rounded} (raw: "${rawValue}")`);
+                const result = extractCoefficient(rawValue);
+                if (result.found) {
                     return {
-                        value: rounded,
+                        value: result.value,
                         found: true,
                         offset: offset,
                         rowIndex: checkRowIdx,
-                        rawValue: rawValue
+                        rawValue: rawValue,
+                        originalValue: result.originalValue
                     };
                 }
             }
         }
     }
     
-    log(`[findCoeff] ❌ Коэффициент НЕ НАЙДЕН`);
-    return {
-        value: null,
-        found: false,
-        offset: null,
-        rowIndex: null,
-        rawValue: null
-    };
+    return { value: null, found: false, offset: null, rowIndex: null, rawValue: null };
 }
 
+/**
+ * УЛУЧШЕННАЯ ФУНКЦИЯ ИЗВЛЕЧЕНИЯ КОЭФФИЦИЕНТА
+ * Обрабатывает:
+ * - 1.15, 1,15
+ * - =1.15, *1.15, ~1.15, >1.15, <1.15
+ * - (1.15), (1,15)
+ * - 1.15 руб., коэф 1.15
+ * - 1.15%, 1.15/
+ * - 1.15 , 1.15,
+ * - 1.15)
+ */
+function extractCoefficient(raw) {
+    if (!raw) return { found: false, value: null };
+    
+    let value = String(raw).trim();
+    
+    // ШАГ 1: Убираем пробелы
+    value = value.replace(/\s/g, '');
+    
+    // ШАГ 2: Убираем ВСЕ символы в начале, кроме цифр, точки и запятой
+    // Но сохраняем знак минуса для отрицательных
+    const cleanedStart = value.replace(/^[^0-9\-.,]+/, '');
+    if (cleanedStart !== value) {
+        value = cleanedStart;
+    }
+    
+    // ШАГ 3: Убираем ВСЕ символы в конце, кроме цифр, точки и запятой
+    const cleanedEnd = value.replace(/[^0-9.,]+$/, '');
+    if (cleanedEnd !== value) {
+        value = cleanedEnd;
+    }
+    
+    // ШАГ 4: Если остались скобки внутри, убираем и их
+    value = value.replace(/[()\[\]{}]/g, '');
+    
+    // ШАГ 5: Если после очистки пусто — не коэффициент
+    if (value === '') {
+        return { found: false, value: null };
+    }
+    
+    // ШАГ 6: Парсим число (заменяем запятую на точку)
+    let numberStr = value.replace(',', '.');
+    
+    // Если после замены осталось несколько точек — оставляем только последнюю
+    const parts = numberStr.split('.');
+    if (parts.length > 2) {
+        // Оставляем только последнюю точку
+        numberStr = parts[0] + '.' + parts.slice(1).join('');
+    }
+    
+    const parsed = parseFloat(numberStr);
+    
+    // ШАГ 7: Проверяем, что это валидный коэффициент
+    // Коэффициент — это число > 0.01, не равное 0 и не равное 1
+    if (!isNaN(parsed) && parsed !== 0 && parsed !== 1 && parsed > 0.01) {
+        return {
+            found: true,
+            value: Math.round(parsed * 100) / 100,
+            originalValue: raw
+        };
+    }
+    
+    return { found: false, value: null };
+}
+// Тестовые случаи
+const testCases = [
+    // ✅ Должны найтись
+    '1.15',
+    '1,15',
+    '=1.15',
+    '*1.15',
+    '~1.15',
+    '>1.15',
+    '<1.15',
+    '(1.15)',
+    '(1,15)',
+    '1.15 руб.',
+    'коэф 1.15',
+    '1.15%',
+    '1.15/',
+    '1.15,',
+    '1.15)',
+    '(1.15)',
+    '[1.15]',
+    '{1.15}',
+    ' 1.15 ',
+    '  1,15  ',
+    '=  1.15',
+    '~ 1,15',
+    
+    // ❌ Не должны найтись (не коэффициенты)
+    '1',
+    '0',
+    '0.0',
+    '1.0',
+    'текст',
+    '',
+    null,
+    undefined,
+    '0.001', // слишком маленький
+    '100.5', // слишком большой
+];
+
+testCases.forEach(test => {
+    const result = extractCoefficient(test);
+    console.log(`"${test}" → ${result.found ? `✅ ${result.value}` : '❌ не найден'}`);
+});
 // ==================== ПОИСК СУММ ====================
 
 function findAmountForPosition(data, rowIndex, amountCol, maxSearchLines = 3) {

@@ -15,8 +15,8 @@ const config = {
         min: 0,
         idleTimeoutMillis: 30000
     },
-    connectionTimeout: 30000,
-    requestTimeout: 60000  // 60 секунд на запрос
+    connectionTimeout: 120000,
+    requestTimeout: 300000  // 60 секунд на запрос
 };
 
 let pool = null;
