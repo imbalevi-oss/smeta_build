@@ -781,7 +781,7 @@ router.get('/ks2-sessions/:sessionId', async (req, res) => {
  */
 // routes/analyze.js - МАРШРУТ /analyze-estimates-multiple
 
-router.post('/analyze-estimates-multiple', requireAuth, upload.array('files', 10), async (req, res) => {
+router.post('/analyze-estimates-multiple', requireAuth, upload.array('files', 15), async (req, res) => {
     const files = req.files || [];
     
     if (!files.length) {
