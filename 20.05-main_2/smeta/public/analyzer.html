@@ -100,6 +100,7 @@
                         </button>
                     </div>
                     <div id="projectsList" class="projects-grid"></div>
+                    <div id="paginationControls" class="pagination-container"></div>
                 </div>
             </div>
 
@@ -118,19 +119,8 @@
                 </div>
 
                 <div id="workspaceContent" class="hidden" style="display:none;">
-                    <div class="check-mode-container">
-                        <div class="check-mode-header">
-                            <div class="check-mode-title"><i class="fas fa-cog"></i> Режим проверки:</div>
-                            <div class="check-mode-buttons">
-                                <button id="modeUniversal" class="mode-btn active" onclick="switchCheckMode('universal')">
-                                    <i class="fas fa-magic"></i> Универсальный
-                                </button>
-                            </div>
-                        </div>
-                        <div id="modeDescription" class="mode-description">
-                            <i class="fas fa-info-circle"></i>
-                            <span>Универсальный режим: автоматическое определение колонок по заголовкам</span>
-                        </div>
+                    
+
                     </div>
 
                     <div class="upload-grid">
@@ -210,6 +200,7 @@
                             </div>
 
                             <div id="estimateResultsView">
+                                <div id="fileTabs" class="file-tabs-container"></div>
                                 <div class="filter-bar">
                                     <span class="filter-label">Фильтр:</span>
                                     <button class="chip active" data-status="all" onclick="filterAndDisplayResults()">Все</button>

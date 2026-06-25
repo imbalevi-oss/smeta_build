@@ -83,11 +83,7 @@ export function switchCheckMode(mode) {
     }
 }
 
-// components/navigation.js - только функция initEventListeners
-
 export function initEventListeners() {
-   
-    
     // Переключение вкладок
     document.querySelectorAll('.tab').forEach(tab => {
         tab.addEventListener('click', () => {
@@ -126,77 +122,21 @@ export function initEventListeners() {
         });
     }
     
-    // ✅ КНОПКА СРАВНЕНИЯ
+    // Кнопка сравнения
     const compareBtn = document.getElementById('compareBtn');
     if (compareBtn) {
-       
         compareBtn.addEventListener('click', (e) => {
             e.preventDefault();
-       
             if (typeof window.compareEstimateWithKs2 === 'function') {
                 window.compareEstimateWithKs2();
             } else {
-             
                 showError('Функция сравнения не загружена. Обновите страницу.');
             }
         });
-    } else {
-        
     }
     
-    // Зона сметы
-    const fileInput = document.getElementById('fileInput');
-    const dropArea = document.getElementById('dropArea');
-    if (dropArea && fileInput) {
-        const stopPropagation = (e) => { e.preventDefault(); e.stopPropagation(); };
-        ['dragenter', 'dragover', 'dragleave', 'drop'].forEach(ev => dropArea.addEventListener(ev, stopPropagation));
-        dropArea.addEventListener('drop', (e) => {
-            const files = e.dataTransfer.files;
-            if (files.length > 0) {
-                updateState('currentFile', files[0]);
-                if (fileInput) fileInput.files = files;
-                if (window.updateFileDisplay) window.updateFileDisplay();
-            }
-        });
-        dropArea.addEventListener('click', () => fileInput.click());
-        fileInput.addEventListener('change', () => {
-            if (fileInput.files && fileInput.files.length > 0) {
-                updateState('currentFile', fileInput.files[0]);
-                if (window.updateFileDisplay) window.updateFileDisplay();
-            }
-        });
-    }
-    
-    // Зона КС-2
-    const ks2Input = document.getElementById('ks2Input');
-    const ks2Area = document.getElementById('ks2Area');
-    if (ks2Area && ks2Input) {
-        const stopPropagation = (e) => { e.preventDefault(); e.stopPropagation(); };
-        ['dragenter', 'dragover', 'dragleave', 'drop'].forEach(ev => ks2Area.addEventListener(ev, stopPropagation));
-        ks2Area.addEventListener('drop', (e) => {
-            const files = e.dataTransfer.files;
-            if (files.length > 0) {
-                const newFiles = [...AppState.ks2Files];
-                for (const file of files) newFiles.push(file);
-                updateState('ks2Files', newFiles);
-                if (window.updateKs2Display) window.updateKs2Display();
-            }
-        });
-        ks2Area.addEventListener('click', (e) => {
-            if (e.target === ks2Area || e.target.closest('.upload-icon, .upload-title, .upload-subtitle')) {
-                ks2Input.click();
-            }
-        });
-        ks2Input.addEventListener('change', () => {
-            if (ks2Input.files && ks2Input.files.length > 0) {
-                const newFiles = [...AppState.ks2Files];
-                for (const file of ks2Input.files) newFiles.push(file);
-                updateState('ks2Files', newFiles);
-                if (window.updateKs2Display) window.updateKs2Display();
-                ks2Input.value = '';
-            }
-        });
-    }
+    // ✅ УДАЛЕНЫ ВСЕ ОБРАБОТЧИКИ ДЛЯ ЗОН ЗАГРУЗКИ
+    // Обработка файлов теперь происходит только в analyzer.js
     
     // Модальное окно
     const newProjectModal = document.getElementById('newProjectModal');
@@ -267,6 +207,4 @@ export function initEventListeners() {
             if (e.key === 'Enter' && window.login) window.login(); 
         });
     }
-    
-   
 }

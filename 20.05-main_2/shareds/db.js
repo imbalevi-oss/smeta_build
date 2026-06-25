@@ -186,5 +186,4 @@ module.exports = {
     createTableIfNotExists,
     addColumnIfNotExists,
     getMoscowISOString,
-     getLastInsertId
 };

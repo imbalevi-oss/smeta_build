@@ -2988,3 +2988,202 @@ body.dark-theme #avatarModal .modal-content .info-box i {
 body.dark-theme #avatarModal .modal-content .info-box span {
     color: #6272a4 !important;
 }
+/* ==================== ПАГИНАЦИЯ ==================== */
+.pagination-container {
+    margin-top: 24px;
+    display: flex;
+    justify-content: center;
+}
+
+.pagination-inner {
+    display: flex;
+    gap: 6px;
+    flex-wrap: wrap;
+    align-items: center;
+    background: white;
+    padding: 8px 16px;
+    border-radius: 60px;
+    box-shadow: var(--shadow);
+    border: 1px solid rgba(255, 255, 255, 0.5);
+}
+
+.page-btn {
+    padding: 8px 14px;
+    border-radius: 40px;
+    border: 1px solid transparent;
+    background: transparent;
+    font-weight: 500;
+    font-size: 14px;
+    color: var(--gray-600);
+    cursor: pointer;
+    transition: var(--transition);
+    min-width: 40px;
+    text-align: center;
+}
+
+.page-btn:hover:not(:disabled):not(.active) {
+    background: var(--gray-100);
+    border-color: var(--gray-200);
+}
+
+.page-btn.active {
+    background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+    color: white;
+    box-shadow: 0 4px 6px -1px rgba(102, 126, 234, 0.3);
+    border-color: transparent;
+    pointer-events: none;
+}
+
+.page-btn:disabled {
+    opacity: 0.4;
+    cursor: not-allowed;
+}
+
+.page-btn.nav-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 8px 18px;
+}
+
+.page-ellipsis {
+    padding: 0 6px;
+    color: var(--gray-400);
+    font-weight: 500;
+    user-select: none;
+}
+
+/* Тёмная тема */
+body.dark-theme .pagination-inner {
+    background: #1e1f2b;
+    border-color: #44475a;
+}
+
+body.dark-theme .page-btn {
+    color: #f8f8f2;
+}
+
+body.dark-theme .page-btn:hover:not(:disabled):not(.active) {
+    background: #44475a;
+    border-color: #6272a4;
+}
+
+body.dark-theme .page-btn.active {
+    background: linear-gradient(135deg, #bd93f9 0%, #ff79c6 100%);
+}
+
+body.dark-theme .page-ellipsis {
+    color: #6272a4;
+}
+/* ==================== ВКЛАДКИ ФАЙЛОВ ==================== */
+.file-tabs-container {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    padding: 16px 20px 0 20px;
+    border-bottom: 1px solid var(--gray-200);
+    background: var(--gray-50);
+}
+
+.file-tab {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 10px 16px;
+    border-radius: var(--radius) var(--radius) 0 0;
+    background: transparent;
+    border: 1px solid transparent;
+    border-bottom: 3px solid transparent;
+    cursor: pointer;
+    transition: var(--transition);
+    font-size: 13px;
+    font-weight: 500;
+    color: var(--gray-600);
+    position: relative;
+    white-space: nowrap;
+    max-width: 280px;
+}
+
+.file-tab:hover {
+    background: rgba(255,255,255,0.6);
+    color: var(--gray-800);
+}
+
+.file-tab.active {
+    background: white;
+    border-color: var(--gray-200) var(--gray-200) transparent var(--gray-200);
+    border-bottom-color: var(--primary);
+    color: var(--gray-800);
+    box-shadow: var(--shadow-sm);
+}
+
+.file-tab .tab-name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    max-width: 140px;
+    display: inline-block;
+}
+
+.file-tab .tab-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 2px 8px;
+    border-radius: 20px;
+    font-size: 11px;
+    font-weight: 600;
+    background: #fef3c7;
+    color: #92400e;
+}
+
+.file-tab .tab-badge.danger {
+    background: #fee2e2;
+    color: #991b1b;
+}
+
+.file-tab .tab-amount {
+    font-weight: 600;
+    color: var(--gray-700);
+    font-size: 12px;
+    margin-left: 4px;
+}
+
+.file-tab .tab-icon {
+    font-size: 16px;
+}
+
+/* Тёмная тема */
+body.dark-theme .file-tabs-container {
+    background: var(--bg-card);
+    border-bottom-color: var(--border-color);
+}
+
+body.dark-theme .file-tab {
+    color: var(--text-secondary);
+}
+
+body.dark-theme .file-tab:hover {
+    background: rgba(255,255,255,0.05);
+    color: var(--text-primary);
+}
+
+body.dark-theme .file-tab.active {
+    background: var(--bg-card);
+    border-color: var(--border-color) var(--border-color) transparent var(--border-color);
+    border-bottom-color: var(--dracula-purple);
+    color: var(--text-primary);
+}
+
+body.dark-theme .file-tab .tab-badge {
+    background: rgba(255, 184, 108, 0.2);
+    color: #ffb86c;
+}
+
+body.dark-theme .file-tab .tab-badge.danger {
+    background: rgba(255, 85, 85, 0.2);
+    color: #ff5555;
+}
+
+body.dark-theme .file-tab .tab-amount {
+    color: var(--text-secondary);
+}

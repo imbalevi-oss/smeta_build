@@ -280,6 +280,7 @@ app.post('/api/export-to-word', async (req, res) => {
     }
 });
 // Routes
+
 app.use('/api', require('./routes/auth'));
 app.use('/api', require('./routes/analyze'));
 app.use('/api', require('./routes/projects'));

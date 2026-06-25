@@ -5,7 +5,12 @@ import { AppState, updateState } from './state.js';
 import { safeArray, safeNumber, escapeHtml, formatNumber, getProblemReason, safeString } from '../utils/helpers.js';
 
 let activePopup = null;
-
+export function isProblemPosition(pos) {
+    if (!pos) return false;
+    if (pos.isTextPosition === true || pos.isText === true || pos.is_text === 1) return true;
+    if (pos.statusCategory === 'text') return true;
+    return pos.statusCategory === 'warning' || pos.statusCategory === 'notallowed';
+}
 export function showEstimateResultsView() {
     const estimateView = document.getElementById('estimateResultsView');
     const ks2View = document.getElementById('ks2ResultsView');

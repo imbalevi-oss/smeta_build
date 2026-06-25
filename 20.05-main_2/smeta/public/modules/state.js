@@ -19,6 +19,11 @@ export const AppState = {
     multipleFilesInfo: [],
     currentProjectFilter: 'all',
     projectsLoaded: false,
+      projectsLimit: 16,
+    projectsCurrentPage: 1,
+     activeFileIndex: 0, 
+    projectsTotalPages: 0,
+    projectsTotalCount: 0,
     currentCheckMode: 'universal',
     detailedPositionsData: null
 };

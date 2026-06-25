@@ -6,12 +6,18 @@ const express = require('express');
 const multer = require('multer');
 const path = require('path');
 const fs = require('fs');
-const { parseKS2 } = require('../../shareds/ks2-parser');
+const { v4: uuidv4 } = require('uuid');
+
+// Общие модули - ПУТИ ИСПРАВЛЕНЫ: ../../shareds/
+const codesDb = require('../../shareds/codes-db');
 const logsDb = require('../../shareds/logs-db');
 const usersDb = require('../../shareds/users-db');
-const codesDb = require('../../shareds/codes-db');
+const config = require('../../shareds/config');
 const { parseEstimate, extractCodeFromStrings } = require('../../shareds/estimate-parser');
-const { evaluateCoefficientAnalysis, encodeCoefficientMatch } = require('../../shareds/coefficient-analyzer');
+const { parseKS2 } = require('../../shareds/ks2-parser');
+const { evaluateCoefficientAnalysis } = require('../../shareds/coefficient-analyzer');
+
+
 const router = express.Router();
 
 // ==================== ФУНКЦИИ ДЛЯ РАБОТЫ С ИМЕНАМИ ФАЙЛОВ ====================
@@ -86,11 +92,6 @@ function checkInvalidCodeString(str) {
         return { isInvalid: true, reason: 'Служебный код 9999990001 (пропускаем)' };
     }
     
-    // Длинный текст (>50 символов)
-    /*if (trimmed.length > 50) {
-        return { isInvalid: true, reason: `Слишком длинная строка (>50 символов): "${trimmed.substring(0, 50)}..." - техническое описание` };
-    }
-    */
     // Одиночные цифры: "1", "2", "3"
     if (/^\d$/.test(trimmed)) {
         return { isInvalid: true, reason: `Одиночная цифра "${trimmed}" - не может быть шифром расценки` };
@@ -122,348 +123,7 @@ function checkInvalidCodeString(str) {
     return { isInvalid: false, reason: null };
 }
 
-// ==================== АНАЛИЗ СМЕТЫ ====================
-// routes/analyze.js - МАРШРУТ /detailed-analyze-unified
 
-router.post('/detailed-analyze-unified', requireAuth, (req, res) => {
-    upload.single('file')(req, res, async (err) => {
-        if (err) {
-            return res.status(400).json({ error: err.message });
-        }
-        if (!req.file) {
-            return res.status(400).json({ error: 'Нет файла' });
-        }
-
-        const filePath = req.file.path;
-        const displayName = getOriginalDisplayName(req.file.filename);
-        const projectId = req.body.projectId ? parseInt(req.body.projectId) : null;
-        const isRevised = req.body.isRevised === 'true';
-        const userId = req.userId;
-        const clientIp = req.ip || req.connection?.remoteAddress || 'unknown';
-
-        try {
-            // Получаем пользователя
-            const user = await usersDb.getUserById(userId);
-            if (!user) {
-                return res.status(401).json({ error: 'Пользователь не найден' });
-            }
-
-            const fileBuffer = fs.readFileSync(filePath);
-            
-            // Получаем данные Excel для проверки "эквивалент"
-            const XLSX = require('xlsx');
-            const workbook = XLSX.read(fileBuffer, { type: 'buffer', cellDates: true });
-            const sheet = workbook.Sheets[workbook.SheetNames[0]];
-            const excelData = XLSX.utils.sheet_to_json(sheet, { header: 1, defval: '' });
-
-            // Парсим смету
-            const parseResult = parseEstimate(fileBuffer, displayName);
-            if (!parseResult.success) {
-                throw new Error(`Ошибка парсинга: ${parseResult.error}`);
-            }
-
-            const parsedPositions = parseResult.items || [];
-            const sessionCodeCache = new Map();
-            const analyzedPositions = [];
-            
-            // Статистика
-            let textCount = 0, warningCount = 0, notAllowedCount = 0, notFoundCount = 0, foundCount = 0;
-            let coefficientMatches = 0, coefficientMismatches = 0;
-            let skippedCount = 0;
-            const skippedReasons = [];
-            const skippedReasonGroups = {};
-
-            // ================================================================
-            // ОБРАБОТКА КАЖДОЙ ПОЗИЦИИ
-            // ================================================================
-            for (const pos of parsedPositions) {
-                const positionNumber = pos.positionNumber;
-                const codeRaw = pos.code || '';
-                
-                // ШАГ 1: ПРОВЕРКА НА НЕКОРРЕКТНОСТЬ
-                const invalidCheck = checkInvalidCodeString(codeRaw);
-                
-                if (invalidCheck.isInvalid) {
-                    skippedCount++;
-                    skippedReasonGroups[invalidCheck.reason] = (skippedReasonGroups[invalidCheck.reason] || 0) + 1;
-                    skippedReasons.push({
-                        positionNumber: positionNumber,
-                        code: codeRaw,
-                        reason: invalidCheck.reason,
-                        name: pos.name || '—',
-                        totalAmount: pos.totalAmount || 0,
-                        rowNumber: pos.rowNumber
-                    });
-                    continue;
-                }
-
-                // ШАГ 2: ИЗВЛЕЧЕНИЕ КОДА
-                const extracted = extractCodeFromStrings(codeRaw);
-                
-                if (extracted.isInvalid) {
-                    skippedCount++;
-                    const reason = 'Некорректное значение в колонке шифра';
-                    skippedReasonGroups[reason] = (skippedReasonGroups[reason] || 0) + 1;
-                    skippedReasons.push({
-                        positionNumber: positionNumber,
-                        code: codeRaw,
-                        reason: reason,
-                        name: pos.name || '—',
-                        totalAmount: pos.totalAmount || 0,
-                        rowNumber: pos.rowNumber
-                    });
-                    continue;
-                }
-
-                const totalAmount = pos.totalAmount || 0;
-                const actualCoefficientRaw = pos.coefficient;
-                let actualCoefficient = actualCoefficientRaw !== null && actualCoefficientRaw !== undefined
-                    ? Math.round(actualCoefficientRaw * 100) / 100
-                    : null;
-                const quantity = pos.quantity;
-                const unit = pos.unit;
-                const name = pos.name;
-                const volume = pos.volume;
-                const formattedVolume = pos.formattedVolume;
-                const price = pos.price;
-
-                const extractedCode = extracted.code;
-                const isTextPosition = extracted.isTextPosition || (!extractedCode && codeRaw && codeRaw.length > 0);
-
-                // ШАГ 3: ТЕКСТОВАЯ СТРОКА (ЦЕНА ПОСТАВЩИКА)
-                if (isTextPosition) {
-                    textCount++;
-                    analyzedPositions.push({
-                        positionNumber: positionNumber,
-                        code: codeRaw,
-                        extractedCode: null,
-                        name: name,
-                        original_name: name,
-                        status: 'Обратите внимание',
-                        statusCategory: 'text',
-                        matchType: 'text',
-                        description: '📝 Текстовая строка - цена поставщика',
-                        totalAmount: totalAmount,
-                        quantity: quantity,
-                        unit: unit,
-                        price: price,
-                        actualCoefficient: actualCoefficient,
-                        expectedCoefficient: null,
-                        coefficientMatch: null,
-                        isText: true,
-                        isRestoration: false,
-                        hasDetails: (pos.details && pos.details.length > 0) || false,
-                        details: pos.details || [],
-                        mrDetails: pos.mrDetails || [],
-                        mrTotalAmount: pos.mrTotalAmount || 0,
-                        volume: volume,
-                        formattedVolume: formattedVolume,
-                        hasComment: false,
-                        isDuplicate: false,
-                        duplicateCount: 0,
-                        hasCoefficient: (actualCoefficient !== null && actualCoefficient !== 1),
-                        coefficientType: 'none',
-                        rowNumber: pos.rowNumber,
-                        fileName: displayName,
-                        positionName: name
-                    });
-                    continue;
-                }
-
-                // ШАГ 4: НЕ УДАЛОСЬ ИЗВЛЕЧЬ КОД
-                if (!extractedCode) {
-                    notFoundCount++;
-                    analyzedPositions.push({
-                        positionNumber: positionNumber,
-                        code: codeRaw,
-                        extractedCode: null,
-                        name: name,
-                        status: 'НЕ НАЙДЕН',
-                        statusCategory: 'warning',
-                        matchType: 'none',
-                        description: 'Не удалось извлечь код из строки',
-                        totalAmount: totalAmount,
-                        quantity: quantity,
-                        unit: unit,
-                        price: price,
-                        actualCoefficient: actualCoefficient,
-                        expectedCoefficient: null,
-                        coefficientMatch: null,
-                        isText: false,
-                        isRestoration: false,
-                        hasDetails: false,
-                        details: [],
-                        volume: volume,
-                        formattedVolume: formattedVolume,
-                        hasComment: false,
-                        isDuplicate: false,
-                        duplicateCount: 0,
-                        hasCoefficient: false,
-                        coefficientType: 'none',
-                        rowNumber: pos.rowNumber,
-                        fileName: displayName,
-                        positionName: name
-                    });
-                    continue;
-                }
-
-                // ШАГ 5: ПОИСК КОДА В БД
-                const found = await codesDb.findHierarchicalMatch(extractedCode, sessionCodeCache);
-                if (found) foundCount++;
-
-                // ШАГ 6: АНАЛИЗ КОЭФФИЦИЕНТА
-                const analysis = evaluateCoefficientAnalysis({
-                    actualCoefficient: actualCoefficient,
-                    expectedCoefficient: found?.coefficient_value,
-                    isRestoration: (found?.matchType === 'restoration'),
-                    found: !!found,
-                    baseStatus: found?.status || 'Доступен',
-                    baseDescription: found?.description || ''
-                });
-
-                if (analysis.coefficientMatch === true) coefficientMatches++;
-                if (analysis.coefficientMatch === false) coefficientMismatches++;
-                if (analysis.statusCategory === 'warning') warningCount++;
-                if (analysis.statusCategory === 'notallowed') notAllowedCount++;
-                if (!found && analysis.statusCategory !== 'text') notFoundCount++;
-
-                // ШАГ 7: ФОРМИРОВАНИЕ РЕЗУЛЬТАТА
-                analyzedPositions.push({
-                    positionNumber: positionNumber,
-                    code: codeRaw,
-                    extractedCode: extractedCode,
-                    name: name,
-                    status: analysis.status,
-                    statusCategory: analysis.statusCategory,
-                    matchType: found?.matchType || 'none',
-                    description: analysis.description,
-                    totalAmount: totalAmount,
-                    quantity: quantity,
-                    unit: unit,
-                    price: price,
-                    actualCoefficient: actualCoefficient,
-                    expectedCoefficient: analysis.expectedCoefficient,
-                    coefficientMatch: analysis.coefficientMatch,
-                    isText: false,
-                    isRestoration: (found?.matchType === 'restoration'),
-                    hasDetails: (pos.details && pos.details.length > 0) || false,
-                    details: pos.details || [],
-                    mrDetails: pos.mrDetails || [],
-                    mrTotalAmount: pos.mrTotalAmount || 0,
-                    volume: volume,
-                    formattedVolume: formattedVolume,
-                    hasComment: false,
-                    isDuplicate: false,
-                    duplicateCount: 0,
-                    hasCoefficient: (actualCoefficient !== null && actualCoefficient !== 1),
-                    coefficientType: found?.coefficient_type || 'none',
-                    rowNumber: pos.rowNumber,
-                    fileName: displayName,
-                    positionName: name
-                });
-            }
-
-            // ================================================================
-            // ПРОВЕРКА НА "ЭКВИВАЛЕНТ"
-            // ================================================================
-            function hasEquivalentInDocument(data) {
-                for (let i = 0; i < data.length; i++) {
-                    const row = data[i];
-                    if (!row) continue;
-                    for (let col = 0; col < row.length; col++) {
-                        const cell = String(row[col] || '').toLowerCase();
-                        if (cell.includes('эквивалент') || cell.includes('или эквивалент')) {
-                            return true;
-                        }
-                    }
-                }
-                return false;
-            }
-
-            const hasEquivalentInDoc = hasEquivalentInDocument(excelData);
-
-            if (!hasEquivalentInDoc) {
-                for (const pos of analyzedPositions) {
-                    if (pos.isText === true && !pos.description.includes('44-ФЗ')) {
-                        pos.description += ' ⚠️ Отсутствует указание "или эквивалент" (ч.1 ст.33 44-ФЗ)';
-                    }
-                }
-            }
-
-            // ================================================================
-            // СОХРАНЕНИЕ СЕССИИ
-            // ================================================================
-            const totalMrAmount = parsedPositions.reduce((sum, p) => sum + (p.mrTotalAmount || 0), 0);
-            const totalMrRows = parsedPositions.reduce((sum, p) => sum + (p.mrDetails?.length || 0), 0);
-            const positionsWithMr = parsedPositions.filter(p => (p.mrDetails?.length || 0) > 0).length;
-
-            const sessionId = Date.now().toString() + '-' + Math.random().toString(36).substr(2, 8);
-            const estimateName = parseResult.sheetName || 'Смета';
-
-            await logsDb.createSession(sessionId, {
-                user: { fullname: user.fullname, institution: user.institution },
-                ip: clientIp,
-                filename: displayName,
-                estimateName: estimateName,
-                isRevised: isRevised,
-                totalCodes: analyzedPositions.length,
-                foundCodes: foundCount,
-                notFoundCodes: notFoundCount,
-                totalAmount: parseResult.totalAmount,
-                totalMrAmount: totalMrAmount,
-                totalMrRows: totalMrRows,
-                positionsWithMr: positionsWithMr,
-                coefficientMatches: coefficientMatches,
-                coefficientMismatches: coefficientMismatches,
-                status: 'completed',
-                project_id: projectId
-            });
-
-            await logsDb.addCodeDetailsBatch(sessionId, analyzedPositions);
-
-            if (projectId) {
-                await logsDb.updateProjectSession(projectId, userId, sessionId, estimateName, displayName);
-            }
-
-            // ================================================================
-            // ОТВЕТ
-            // ================================================================
-            res.json({
-                success: true,
-                sessionId: sessionId,
-                estimateName: parseResult.sheetName,
-                totalAmount: parseResult.totalAmount,
-                totalMrAmount: totalMrAmount,
-                totalAmountFormatted: parseResult.totalAmountFormatted,
-                stats: {
-                    totalPositions: parsedPositions.length,
-                    analyzedPositions: analyzedPositions.length,
-                    skippedCount: skippedCount,
-                    skippedReasonGroups: skippedReasonGroups,
-                    skippedExamples: skippedReasons.slice(0, 15),
-                    foundCount: foundCount,
-                    notFoundCount: notFoundCount,
-                    warningCount: warningCount,
-                    notAllowedCount: notAllowedCount,
-                    textCount: textCount,
-                    coefficientMatches: coefficientMatches,
-                    coefficientMismatches: coefficientMismatches,
-                    totalMrAmount: totalMrAmount,
-                    totalMrRows: totalMrRows,
-                    positionsWithMr: positionsWithMr
-                },
-                positions: analyzedPositions,
-                detectedColumns: parseResult.detectedColumns
-            });
-
-        } catch (error) {
-            console.error(`[analyze] ОШИБКА: ${error.message}`);
-            res.status(500).json({ error: error.message });
-        } finally {
-            try { if (fs.existsSync(filePath)) fs.unlinkSync(filePath); } catch(e) {}
-        }
-    });
-});
 
 // ==================== АНАЛИЗ КС-2 ====================
 
@@ -518,7 +178,6 @@ async function enrichKs2Items(items) {
     for (const item of items) {
         const extractedCode = item.code || null;
         
-        // Проверяем на некорректность
         const invalidCheck = checkInvalidKs2CodeString(extractedCode);
         
         if (invalidCheck.isInvalid) {
@@ -530,8 +189,6 @@ async function enrichKs2Items(items) {
                 name: item.name,
                 total: item.total
             });
-            
-    
             
             enriched.push({
                 ...item,
@@ -578,15 +235,6 @@ async function enrichKs2Items(items) {
             expectedCoefficient: analysis.expectedCoefficient,
             hasDetails: Array.isArray(item.details) && item.details.length > 0
         });
-    }
-
-    // Выводим статистику пропусков КС-2
-    if (skippedCount > 0) {
-    
-        for (let i = 0; i < Math.min(10, skippedItems.length); i++) {
-            const s = skippedItems[i];
-        
-        }
     }
 
     return {
@@ -694,9 +342,6 @@ router.post('/analyze-ks2', requireAuth, upload.array('ks2Files', 10), async (re
             }
         }
 
-        // Общая сводка по КС-2
-
-
         res.json({
             success: true,
             filesCount: ks2Files.length,
@@ -754,33 +399,8 @@ router.get('/ks2-sessions/:sessionId', async (req, res) => {
         res.status(500).json({ error: error.message });
     }
 });
-// routes/analyze.js - НОВЫЙ МАРШРУТ ДЛЯ НЕСКОЛЬКИХ СМЕТ
 
-/**
- * Анализ нескольких смет
- * POST /api/analyze-estimates-multiple
- * 
- * Ожидает:
- * - files: массив файлов .xlsx/.xls (до 10 шт)
- * - projectId: ID проекта (опционально)
- * - isRevised: 'true' или 'false' (опционально)
- * 
- * Возвращает:
- * - success: true/false
- * - filesCount: количество файлов
- * - totalAmount: общая сумма по всем сметам
- * - totalAmountFormatted: форматированная сумма
- * - totalPositions: общее количество позиций
- * - results: массив результатов по каждому файлу
- */
-// routes/analyze.js - ИСПРАВЛЕННЫЙ МАРШРУТ ДЛЯ НЕСКОЛЬКИХ СМЕТ
-
-/**
- * Анализ нескольких смет
- * POST /api/analyze-estimates-multiple
- */
-// routes/analyze.js - МАРШРУТ /analyze-estimates-multiple
-
+// ==================== АНАЛИЗ НЕСКОЛЬКИХ СМЕТ ====================
 router.post('/analyze-estimates-multiple', requireAuth, upload.array('files', 15), async (req, res) => {
     const files = req.files || [];
     
@@ -811,9 +431,6 @@ router.post('/analyze-estimates-multiple', requireAuth, upload.array('files', 15
         let successCount = 0;
         let errorCount = 0;
 
-        // ================================================================
-        // ОБРАБОТКА КАЖДОГО ФАЙЛА
-        // ================================================================
         for (let idx = 0; idx < files.length; idx++) {
             const file = files[idx];
             const filePath = file.path;
@@ -822,13 +439,11 @@ router.post('/analyze-estimates-multiple', requireAuth, upload.array('files', 15
             try {
                 const fileBuffer = fs.readFileSync(filePath);
                 
-                // Получаем данные Excel для проверки "эквивалент"
                 const XLSX = require('xlsx');
                 const workbook = XLSX.read(fileBuffer, { type: 'buffer', cellDates: true });
                 const sheet = workbook.Sheets[workbook.SheetNames[0]];
                 const excelData = XLSX.utils.sheet_to_json(sheet, { header: 1, defval: '' });
 
-                // Парсим смету
                 const parseResult = parseEstimate(fileBuffer, displayName);
                 if (!parseResult.success) {
                     throw new Error(`Ошибка парсинга: ${parseResult.error}`);
@@ -838,21 +453,16 @@ router.post('/analyze-estimates-multiple', requireAuth, upload.array('files', 15
                 const sessionCodeCache = new Map();
                 const analyzedPositions = [];
                 
-                // Статистика
                 let textCount = 0, warningCount = 0, notAllowedCount = 0, notFoundCount = 0, foundCount = 0;
                 let coefficientMatches = 0, coefficientMismatches = 0;
                 let skippedCount = 0;
                 const skippedReasons = [];
                 const skippedReasonGroups = {};
 
-                // ================================================================
-                // ОБРАБОТКА КАЖДОЙ ПОЗИЦИИ
-                // ================================================================
                 for (const pos of parsedPositions) {
                     const positionNumber = pos.positionNumber;
                     const codeRaw = pos.code || '';
                     
-                    // ШАГ 1: ПРОВЕРКА НА НЕКОРРЕКТНОСТЬ
                     const invalidCheck = checkInvalidCodeString(codeRaw);
                     
                     if (invalidCheck.isInvalid) {
@@ -869,7 +479,6 @@ router.post('/analyze-estimates-multiple', requireAuth, upload.array('files', 15
                         continue;
                     }
 
-                    // ШАГ 2: ИЗВЛЕЧЕНИЕ КОДА
                     const extracted = extractCodeFromStrings(codeRaw);
                     
                     if (extracted.isInvalid) {
@@ -902,7 +511,6 @@ router.post('/analyze-estimates-multiple', requireAuth, upload.array('files', 15
                     const extractedCode = extracted.code;
                     const isTextPosition = extracted.isTextPosition || (!extractedCode && codeRaw && codeRaw.length > 0);
 
-                    // ШАГ 3: ТЕКСТОВАЯ СТРОКА (ЦЕНА ПОСТАВЩИКА)
                     if (isTextPosition) {
                         textCount++;
                         analyzedPositions.push({
@@ -942,7 +550,6 @@ router.post('/analyze-estimates-multiple', requireAuth, upload.array('files', 15
                         continue;
                     }
 
-                    // ШАГ 4: НЕ УДАЛОСЬ ИЗВЛЕЧЬ КОД
                     if (!extractedCode) {
                         notFoundCount++;
                         analyzedPositions.push({
@@ -979,11 +586,9 @@ router.post('/analyze-estimates-multiple', requireAuth, upload.array('files', 15
                         continue;
                     }
 
-                    // ШАГ 5: ПОИСК КОДА В БД
                     const found = await codesDb.findHierarchicalMatch(extractedCode, sessionCodeCache);
                     if (found) foundCount++;
 
-                    // ШАГ 6: АНАЛИЗ КОЭФФИЦИЕНТА
                     const analysis = evaluateCoefficientAnalysis({
                         actualCoefficient: actualCoefficient,
                         expectedCoefficient: found?.coefficient_value,
@@ -999,7 +604,6 @@ router.post('/analyze-estimates-multiple', requireAuth, upload.array('files', 15
                     if (analysis.statusCategory === 'notallowed') notAllowedCount++;
                     if (!found && analysis.statusCategory !== 'text') notFoundCount++;
 
-                    // ШАГ 7: ФОРМИРОВАНИЕ РЕЗУЛЬТАТА
                     analyzedPositions.push({
                         positionNumber: positionNumber,
                         code: codeRaw,
@@ -1035,9 +639,6 @@ router.post('/analyze-estimates-multiple', requireAuth, upload.array('files', 15
                     });
                 }
 
-                // ================================================================
-                // ПРОВЕРКА НА "ЭКВИВАЛЕНТ"
-                // ================================================================
                 function hasEquivalentInDocument(data) {
                     for (let i = 0; i < data.length; i++) {
                         const row = data[i];
@@ -1062,9 +663,6 @@ router.post('/analyze-estimates-multiple', requireAuth, upload.array('files', 15
                     }
                 }
 
-                // ================================================================
-                // СОХРАНЕНИЕ СЕССИИ
-                // ================================================================
                 const totalMrAmount = parsedPositions.reduce((sum, p) => sum + (p.mrTotalAmount || 0), 0);
                 const totalMrRows = parsedPositions.reduce((sum, p) => sum + (p.mrDetails?.length || 0), 0);
                 const positionsWithMr = parsedPositions.filter(p => (p.mrDetails?.length || 0) > 0).length;
@@ -1097,9 +695,6 @@ router.post('/analyze-estimates-multiple', requireAuth, upload.array('files', 15
                     await logsDb.updateProjectSession(projectId, userId, sessionId, estimateName, displayName);
                 }
 
-                // ================================================================
-                // СОБИРАЕМ РЕЗУЛЬТАТ ПО ФАЙЛУ
-                // ================================================================
                 const problemPositions = analyzedPositions.filter(pos => 
                     pos.statusCategory === 'warning' || 
                     pos.statusCategory === 'notallowed' || 
@@ -1153,9 +748,6 @@ router.post('/analyze-estimates-multiple', requireAuth, upload.array('files', 15
             }
         }
 
-        // ================================================================
-        // ВОЗВРАЩАЕМ ОБЩИЙ РЕЗУЛЬТАТ
-        // ================================================================
         res.json({
             success: true,
             filesCount: files.length,
@@ -1178,6 +770,7 @@ router.post('/analyze-estimates-multiple', requireAuth, upload.array('files', 15
         });
     }
 });
+
 // ==================== ЭКСПОРТ КС-2 В EXCEL ====================
 router.post('/export-ks2-excel', requireAuth, async (req, res) => {
     try {
@@ -1226,6 +819,96 @@ router.post('/export-ks2-excel', requireAuth, async (req, res) => {
     } catch (error) {
         console.error('[export-ks2] Ошибка:', error);
         res.status(500).json({ error: error.message });
+    }
+});
+
+// ==================== ПОЛУЧЕНИЕ СЕССИИ ====================
+router.get('/analyze/session/:sessionId', async (req, res) => {
+    try {
+        const { sessionId } = req.params;
+        const session = await logsDb.getSessionWithDetails(sessionId);
+        
+        if (!session) {
+            return res.status(404).json({ 
+                success: false, 
+                error: 'Сессия не найдена' 
+            });
+        }
+
+        res.json({
+            success: true,
+            session: session,
+            positions: session.codes || []
+        });
+    } catch (error) {
+        console.error('[Analyze] Ошибка получения сессии:', error);
+        res.status(500).json({ 
+            success: false, 
+            error: error.message 
+        });
+    }
+});
+
+// ==================== ПОЛУЧЕНИЕ СЕССИЙ ПРОЕКТА ====================
+router.get('/analyze/project/:projectId/sessions', async (req, res) => {
+    try {
+        const { projectId } = req.params;
+        const sessions = await logsDb.getProjectSessions(projectId);
+        
+        res.json({
+            success: true,
+            sessions: sessions || []
+        });
+    } catch (error) {
+        console.error('[Analyze] Ошибка получения сессий проекта:', error);
+        res.status(500).json({ 
+            success: false, 
+            error: error.message 
+        });
+    }
+});
+
+// ==================== УДАЛЕНИЕ СЕССИИ ====================
+router.delete('/analyze/session/:sessionId', async (req, res) => {
+    try {
+        const { sessionId } = req.params;
+        const userId = req.session?.userId || req.body.userId;
+
+        const session = await require('../shareds/db').getOne(
+            'SELECT project_id FROM sessions WHERE session_id = @p0',
+            [sessionId]
+        );
+
+        if (session?.project_id) {
+            const project = await logsDb.getProjectById(session.project_id, userId);
+            if (!project) {
+                return res.status(403).json({ 
+                    success: false, 
+                    error: 'Доступ запрещён' 
+                });
+            }
+        }
+
+        await require('../shareds/db').run(
+            'DELETE FROM sessions WHERE session_id = @p0',
+            [sessionId]
+        );
+        
+        await require('../shareds/db').run(
+            'DELETE FROM code_details WHERE session_id = @p0',
+            [sessionId]
+        );
+
+        res.json({ 
+            success: true, 
+            message: 'Сессия удалена' 
+        });
+    } catch (error) {
+        console.error('[Analyze] Ошибка удаления сессии:', error);
+        res.status(500).json({ 
+            success: false, 
+            error: error.message 
+        });
     }
 });
 

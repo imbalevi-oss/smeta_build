@@ -1,139 +1,177 @@
-// modules/projects.js
+// public/modules/projects.js
 
 import { AppState, updateState } from './state.js';
 import { showLoading, hideLoading, showError, showSuccess } from './ui-notifications.js';
-import { safeArray, safeObject, escapeHtml, formatMoscowDate, formatMoscowDateOnly, formatRelativeTime } from '../utils/helpers.js';
+import { safeArray, safeObject, escapeHtml, formatMoscowDateOnly, formatRelativeTime, formatMoscowDate } from '../utils/helpers.js';
 import { switchToWorkspaceTab } from '../components/navigation.js';
 import { showEmptyState, displayResultsFromSession } from './analysis.js';
 
-export async function loadAllProjects() {
+// ============================================================
+// 1. ЗАГРУЗКА ПРОЕКТОВ С ПАГИНАЦИЕЙ
+// ============================================================
+
+export async function loadAllProjects(page, status) {
     try {
-        const projectsContainer = document.getElementById('projectsList');
-        if (projectsContainer) {
-            projectsContainer.innerHTML = `<div class="empty-projects"><i class="fas fa-spinner fa-spin"></i><p>Загрузка проектов...</p></div>`;
+        const currentPage = page || AppState.projectsCurrentPage || 1;
+        const filterStatus = status !== undefined ? status : AppState.currentProjectFilter;
+
+        showLoading();
+
+        let url = `/api/projects?page=${currentPage}&limit=${AppState.projectsLimit}`;
+        if (filterStatus && filterStatus !== 'all') {
+            url += `&status=${filterStatus}`;
         }
-        
-        const response = await fetch('/api/projects', {
+
+        const response = await fetch(url, {
             headers: { 'X-User-Id': AppState.currentUser?.id || '' }
         });
         
         const data = await response.json();
-        
+
         if (data.success) {
+            // Обновляем состояние
             updateState('allProjects', safeArray(data.projects));
+            updateState('projectsCurrentPage', data.pagination.page);
+            updateState('projectsTotalPages', data.pagination.totalPages);
+            updateState('projectsTotalCount', data.pagination.total);
             updateState('projectsLoaded', true);
-            applyProjectFilter();
+
+            // Рендерим список и пагинацию
+            renderProjectsList();
+            renderPaginationControls();
+
+            // Обновляем счётчики фильтров
+            fetchFilterCounts();
+
+            return data;
         } else {
-            throw new Error(data.error || 'Ошибка загрузки');
+            throw new Error(data.error || 'Ошибка загрузки проектов');
         }
     } catch (error) {
-     
+        console.error('loadAllProjects error:', error);
         showError('Ошибка загрузки проектов');
-        
-        const projectsContainer = document.getElementById('projectsList');
-        if (projectsContainer) {
-            projectsContainer.innerHTML = `<div class="empty-projects"><i class="fas fa-exclamation-triangle"></i><p>Ошибка загрузки проектов</p><button onclick="window.loadAllProjects()" class="btn-purple"><i class="fas fa-sync-alt"></i> Повторить</button></div>`;
+        const container = document.getElementById('projectsList');
+        if (container) {
+            container.innerHTML = `
+                <div class="empty-projects">
+                    <i class="fas fa-exclamation-triangle"></i>
+                    <p>Ошибка загрузки проектов</p>
+                    <button onclick="window.loadAllProjects(1)" class="btn-purple">
+                        <i class="fas fa-sync-alt"></i> Повторить
+                    </button>
+                </div>`;
         }
+        return null;
+    } finally {
+        hideLoading();
     }
 }
-// public/modules/projects.js - в самое начало, после импортов
 
-// Функция декодирования имени файла для отображения
-function decodeFilename(filename) {
-    if (!filename) return '';
-    try {
-        // Пробуем декодировать URI компоненты
-        let decoded = decodeURIComponent(filename);
-        if (decoded !== filename && /[а-яА-Я]/.test(decoded)) {
-            return decoded;
-        }
-    } catch (e) {}
-    
-    // Убираем типичные кракозябры
-    let result = filename;
-    const replacements = {
-        'Ð': 'С', 'µ': 'м', '°': ' ', 'Ñ': 'С', '': '',
-        'â': '-', 'â': '\'', 'â': '"', 'â': '"'
-    };
-    for (const [from, to] of Object.entries(replacements)) {
-        result = result.split(from).join(to);
-    }
-    
-    // Если после замен всё ещё есть кракозябры, показываем как есть
-    if (result !== filename) return result;
-    return filename;
-}
+// ============================================================
+// 2. ПРИМЕНЕНИЕ ФИЛЬТРА (СОХРАНЯЕМ ДЛЯ СОВМЕСТИМОСТИ)
+// ============================================================
+
 export function applyProjectFilter() {
-    if (AppState.currentProjectFilter === 'all') {
-        updateState('filteredProjects', [...AppState.allProjects]);
-    } else {
-        updateState('filteredProjects', AppState.allProjects.filter(p => p.status === AppState.currentProjectFilter));
+    // Обновляем фильтр в состоянии и перезагружаем с первой страницы
+    const status = AppState.currentProjectFilter || 'all';
+    updateState('projectsCurrentPage', 1);
+    loadAllProjects(1, status);
+}
+
+// ============================================================
+// 3. ОБНОВЛЕНИЕ СЧЁТЧИКОВ ФИЛЬТРОВ
+// ============================================================
+
+async function fetchFilterCounts() {
+    try {
+        const userId = AppState.currentUser?.id || '';
+        const limit = 1;
+
+        const fetchCount = async (status) => {
+            const url = `/api/projects?page=1&limit=${limit}${status !== 'all' ? `&status=${status}` : ''}`;
+            const res = await fetch(url, { headers: { 'X-User-Id': userId } });
+            const data = await res.json();
+            return data.success ? data.pagination.total : 0;
+        };
+
+        const [allCount, activeCount, archivedCount] = await Promise.all([
+            fetchCount('all'),
+            fetchCount('active'),
+            fetchCount('archived')
+        ]);
+
+        const allSpan = document.getElementById('filterCountAll');
+        const activeSpan = document.getElementById('filterCountActive');
+        const archivedSpan = document.getElementById('filterCountArchived');
+        
+        if (allSpan) allSpan.innerText = allCount;
+        if (activeSpan) activeSpan.innerText = activeCount;
+        if (archivedSpan) archivedSpan.innerText = archivedCount;
+    } catch (e) {
+        console.debug('fetchFilterCounts error:', e);
     }
-    
-    updateFilterCounts();
-    renderProjectsList();
-    
-    document.querySelectorAll('.project-filter-chip').forEach(chip => {
-        chip.classList.remove('active');
-        if (chip.dataset.filter === AppState.currentProjectFilter) {
-            chip.classList.add('active');
-        }
-    });
 }
 
-function updateFilterCounts() {
-    const activeCount = AppState.allProjects.filter(p => p.status === 'active').length;
-    const archivedCount = AppState.allProjects.filter(p => p.status === 'archived').length;
-    
-    const allCountSpan = document.getElementById('filterCountAll');
-    const activeCountSpan = document.getElementById('filterCountActive');
-    const archivedCountSpan = document.getElementById('filterCountArchived');
-    
-    if (allCountSpan) allCountSpan.innerText = AppState.allProjects.length;
-    if (activeCountSpan) activeCountSpan.innerText = activeCount;
-    if (archivedCountSpan) archivedCountSpan.innerText = archivedCount;
-}
-
-export function filterProjectsByStatus(status) {
-    updateState('currentProjectFilter', status);
-    applyProjectFilter();
-}
+// ============================================================
+// 4. ОТРИСОВКА СПИСКА ПРОЕКТОВ
+// ============================================================
 
 function renderProjectsList() {
     const container = document.getElementById('projectsList');
     if (!container) return;
+
+    const projects = AppState.allProjects;
     
-    if (!AppState.filteredProjects.length) {
-        let emptyMessage = 'У вас пока нет проектов';
-        if (AppState.currentProjectFilter === 'archived') emptyMessage = 'В архиве пока нет проектов';
-        if (AppState.currentProjectFilter === 'active') emptyMessage = 'Нет активных проектов';
-        container.innerHTML = `<div class="empty-projects"><i class="fas fa-folder-open"></i><p>${emptyMessage}</p><button onclick="window.showNewProjectModal()" class="btn-purple"><i class="fas fa-plus"></i> Создать проект</button></div>`;
+    if (!projects || !projects.length) {
+        let emptyMsg = 'У вас пока нет проектов';
+        if (AppState.currentProjectFilter === 'archived') emptyMsg = 'В архиве пока нет проектов';
+        if (AppState.currentProjectFilter === 'active') emptyMsg = 'Нет активных проектов';
+        container.innerHTML = `
+            <div class="empty-projects">
+                <i class="fas fa-folder-open"></i>
+                <p>${emptyMsg}</p>
+                <button onclick="window.showNewProjectModal()" class="btn-purple">
+                    <i class="fas fa-plus"></i> Создать проект
+                </button>
+            </div>`;
         return;
     }
-    
+
     let html = '';
-    for (const project of AppState.filteredProjects) {
+    for (const project of projects) {
         const stats = safeObject(project.stats);
         const statusIcon = project.status === 'archived' ? '📦' : '🔄';
         const statusText = project.status === 'archived' ? 'В архиве' : 'В работе';
         const isSelected = AppState.currentProjectId === project.id;
         const lastAnalysis = stats.lastAnalysisDate ? formatRelativeTime(stats.lastAnalysisDate) : 'нет данных';
-        
+
         html += `
             <div class="project-card ${isSelected ? 'selected' : ''}" data-project-id="${project.id}" onclick="window.selectProject(${project.id})">
                 <div class="project-header">
-                    <div class="project-name"><i class="fas fa-file-alt"></i><span>${escapeHtml(project.project_name)}</span>${isSelected ? '<span class="selected-project-indicator" style="margin-left: 8px;"><i class="fas fa-check-circle"></i> Выбран</span>' : ''}</div>
+                    <div class="project-name">
+                        <i class="fas fa-file-alt"></i>
+                        <span>${escapeHtml(project.project_name)}</span>
+                        ${isSelected ? '<span class="selected-project-indicator"><i class="fas fa-check-circle"></i> Выбран</span>' : ''}
+                    </div>
                     <div class="project-status ${project.status}">${statusIcon} ${statusText}</div>
                 </div>
                 <div class="project-details">
-                    <div class="project-meta"><span><i class="far fa-calendar-alt"></i> ${formatMoscowDateOnly(project.created_at)}</span><span><i class="fas fa-chart-line"></i> ${stats.totalCodes || 0} позиций</span></div>
+                    <div class="project-meta">
+                        <span><i class="far fa-calendar-alt"></i> ${formatMoscowDateOnly(project.created_at)}</span>
+                        <span><i class="fas fa-chart-line"></i> ${stats.totalCodes || 0} позиций</span>
+                    </div>
                     ${project.estimate_name ? `<div class="project-meta"><span><i class="fas fa-tag"></i> ${escapeHtml(project.estimate_name)}</span></div>` : ''}
-                    <div class="project-last-analysis"><i class="far fa-clock"></i><span>Последняя загрузка: ${lastAnalysis}</span></div>
+                    <div class="project-last-analysis">
+                        <i class="far fa-clock"></i>
+                        <span>Последняя загрузка: ${lastAnalysis}</span>
+                    </div>
                 </div>
                 <div class="project-actions" onclick="event.stopPropagation()">
-                    <button onclick="window.openProject(${project.id})" class="btn-sm btn-primary"><i class="fas fa-eye"></i> Открыть</button>
-                    ${project.status !== 'archived' ? 
-                        `<button onclick="window.archiveProject(${project.id})" class="btn-sm btn-secondary"><i class="fas fa-archive"></i> В архив</button>` : 
+                    <button onclick="window.openProject(${project.id})" class="btn-sm btn-primary">
+                        <i class="fas fa-eye"></i> Открыть
+                    </button>
+                    ${project.status !== 'archived' ?
+                        `<button onclick="window.archiveProject(${project.id})" class="btn-sm btn-secondary"><i class="fas fa-archive"></i> В архив</button>` :
                         `<button onclick="window.restoreProject(${project.id})" class="btn-sm btn-secondary"><i class="fas fa-undo"></i> Восстановить</button>
                          <button onclick="window.deleteProject(${project.id})" class="btn-sm btn-danger"><i class="fas fa-trash"></i> Удалить</button>`
                     }
@@ -144,13 +182,101 @@ function renderProjectsList() {
     container.innerHTML = html;
 }
 
+// ============================================================
+// 5. ПАГИНАЦИЯ
+// ============================================================
+
+function renderPaginationControls() {
+    const container = document.getElementById('paginationControls');
+    if (!container) return;
+
+    const totalPages = AppState.projectsTotalPages;
+    const currentPage = AppState.projectsCurrentPage;
+
+    if (totalPages <= 1) {
+        container.innerHTML = '';
+        return;
+    }
+
+    let html = '<div class="pagination-inner">';
+
+    // Кнопка "Назад"
+    const prevDisabled = currentPage <= 1;
+    html += `<button class="page-btn nav-btn" onclick="window.changeProjectsPage(${currentPage - 1})" ${prevDisabled ? 'disabled' : ''}>
+        <i class="fas fa-chevron-left"></i> Назад
+    </button>`;
+
+    // Номера страниц
+    const maxVisible = 7;
+    let startPage = Math.max(1, currentPage - Math.floor(maxVisible / 2));
+    let endPage = Math.min(totalPages, startPage + maxVisible - 1);
+    if (endPage - startPage < maxVisible - 1) {
+        startPage = Math.max(1, endPage - maxVisible + 1);
+    }
+
+    if (startPage > 1) {
+        html += `<button class="page-btn" onclick="window.changeProjectsPage(1)">1</button>`;
+        if (startPage > 2) html += `<span class="page-ellipsis">…</span>`;
+    }
+
+    for (let i = startPage; i <= endPage; i++) {
+        const active = i === currentPage ? 'active' : '';
+        html += `<button class="page-btn ${active}" onclick="window.changeProjectsPage(${i})">${i}</button>`;
+    }
+
+    if (endPage < totalPages) {
+        if (endPage < totalPages - 1) html += `<span class="page-ellipsis">…</span>`;
+        html += `<button class="page-btn" onclick="window.changeProjectsPage(${totalPages})">${totalPages}</button>`;
+    }
+
+    // Кнопка "Вперёд"
+    const nextDisabled = currentPage >= totalPages;
+    html += `<button class="page-btn nav-btn" onclick="window.changeProjectsPage(${currentPage + 1})" ${nextDisabled ? 'disabled' : ''}>
+        Вперёд <i class="fas fa-chevron-right"></i>
+    </button>`;
+
+    html += '</div>';
+    container.innerHTML = html;
+}
+
+export function changeProjectsPage(page) {
+    const totalPages = AppState.projectsTotalPages;
+    if (page < 1 || page > totalPages || page === AppState.projectsCurrentPage) return;
+
+    updateState('projectsCurrentPage', page);
+    loadAllProjects(page);
+}
+
+// ============================================================
+// 6. ФИЛЬТРАЦИЯ
+// ============================================================
+
+export function filterProjectsByStatus(status) {
+    updateState('currentProjectFilter', status);
+    updateState('projectsCurrentPage', 1);
+
+    // Обновляем активный чип
+    document.querySelectorAll('.project-filter-chip').forEach(chip => {
+        chip.classList.toggle('active', chip.dataset.filter === status);
+    });
+
+    loadAllProjects(1, status);
+}
+
+// ============================================================
+// 7. ВЫБОР / ОТКРЫТИЕ ПРОЕКТА
+// ============================================================
+
 export async function selectProject(projectId) {
     const project = AppState.allProjects.find(p => p.id === projectId);
-    if (!project) return;
-    
+    if (!project) {
+        showError('Проект не найден');
+        return;
+    }
+
     updateState('currentProjectId', projectId);
     updateState('currentProject', project);
-    applyProjectFilter();
+    renderProjectsList(); // обновить выделение
     await openProject(projectId);
     showSuccess(`Проект «${project.project_name}» выбран`);
 }
@@ -158,13 +284,11 @@ export async function selectProject(projectId) {
 export async function openProject(projectId) {
     try {
         showLoading();
-        
         const response = await fetch(`/api/projects/${projectId}`, {
             headers: { 'X-User-Id': AppState.currentUser?.id || '' }
         });
-        
         const data = await response.json();
-        
+
         if (data.success) {
             updateState('currentProjectId', projectId);
             updateState('currentProject', data.project);
@@ -175,12 +299,16 @@ export async function openProject(projectId) {
             throw new Error(data.error || 'Ошибка открытия проекта');
         }
     } catch (error) {
-       
+        console.error('openProject error:', error);
         showError('Ошибка открытия проекта');
     } finally {
         hideLoading();
     }
 }
+
+// ============================================================
+// 8. РАБОЧАЯ ОБЛАСТЬ ПРОЕКТА
+// ============================================================
 
 export function showProjectWorkspace(project, session) {
     const noProjectSelected = document.getElementById('noProjectSelected');
@@ -242,11 +370,137 @@ export function showProjectWorkspace(project, session) {
     updateState('currentViewSessionId', null);
 }
 
-// public/modules/projects.js
+// ============================================================
+// 9. АРХИВИРОВАНИЕ / ВОССТАНОВЛЕНИЕ / УДАЛЕНИЕ
+// ============================================================
+
+export async function archiveProject(projectId) {
+    if (!confirm('Отправить проект в архив?')) return;
+    try {
+        const response = await fetch(`/api/projects/${projectId}/archive`, {
+            method: 'POST',
+            headers: { 'X-User-Id': AppState.currentUser?.id || '' }
+        });
+        const data = await response.json();
+        if (data.success) {
+            showSuccess('Проект отправлен в архив');
+            loadAllProjects(AppState.projectsCurrentPage);
+        } else {
+            throw new Error(data.error || 'Ошибка архивации');
+        }
+    } catch (error) {
+        console.error('archiveProject error:', error);
+        showError('Ошибка архивации проекта');
+    }
+}
+
+export async function restoreProject(projectId) {
+    try {
+        const response = await fetch(`/api/projects/${projectId}/restore`, {
+            method: 'POST',
+            headers: { 'X-User-Id': AppState.currentUser?.id || '' }
+        });
+        const data = await response.json();
+        if (data.success) {
+            showSuccess('Проект восстановлен');
+            loadAllProjects(AppState.projectsCurrentPage);
+        } else {
+            throw new Error(data.error || 'Ошибка восстановления');
+        }
+    } catch (error) {
+        console.error('restoreProject error:', error);
+        showError('Ошибка восстановления проекта');
+    }
+}
+
+export async function deleteProject(projectId) {
+    if (!confirm('Удалить проект? Это действие нельзя отменить.')) return;
+    try {
+        const response = await fetch(`/api/projects/${projectId}`, {
+            method: 'DELETE',
+            headers: { 'X-User-Id': AppState.currentUser?.id || '' }
+        });
+        const data = await response.json();
+        if (data.success) {
+            showSuccess('Проект удален');
+            
+            const currentPage = AppState.projectsCurrentPage;
+            const result = await loadAllProjects(currentPage);
+            
+            if (result && result.projects && result.projects.length === 0 && currentPage > 1) {
+                loadAllProjects(currentPage - 1);
+            }
+            
+            if (AppState.currentProjectId === projectId) {
+                updateState('currentProjectId', null);
+                updateState('currentProject', null);
+            }
+        } else {
+            throw new Error(data.error || 'Ошибка удаления');
+        }
+    } catch (error) {
+        console.error('deleteProject error:', error);
+        showError('Ошибка удаления проекта');
+    }
+}
+
+// ============================================================
+// 10. СОЗДАНИЕ ПРОЕКТА
+// ============================================================
+
+export function showNewProjectModal() {
+    const modal = document.getElementById('newProjectModal');
+    const input = document.getElementById('newProjectName');
+    if (modal) {
+        if (input) input.value = '';
+        modal.style.display = 'flex';
+    }
+}
+
+export function closeNewProjectModal() {
+    const modal = document.getElementById('newProjectModal');
+    if (modal) modal.style.display = 'none';
+}
+
+export async function createNewProject() {
+    const projectName = document.getElementById('newProjectName')?.value.trim();
+    if (!projectName) {
+        showError('Введите название проекта');
+        return;
+    }
+    closeNewProjectModal();
+
+    try {
+        const response = await fetch('/api/projects', {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                'X-User-Id': AppState.currentUser?.id || ''
+            },
+            body: JSON.stringify({ projectName })
+        });
+        const data = await response.json();
+
+        if (data.success) {
+            showSuccess('Проект создан. Выберите его и загрузите файл.');
+            updateState('projectsCurrentPage', 1);
+            loadAllProjects(1, AppState.currentProjectFilter);
+        } else {
+            throw new Error(data.error || 'Ошибка создания');
+        }
+    } catch (error) {
+        console.error('createNewProject error:', error);
+        showError('Ошибка создания проекта');
+    }
+}
+
+// ============================================================
+// 11. ИСТОРИЯ АНАЛИЗОВ
+// ============================================================
 
 export async function loadProjectHistory() {
     if (!AppState.currentProjectId) {
-        
+        console.warn('loadProjectHistory: нет текущего проекта');
         return;
     }
     
@@ -258,8 +512,6 @@ export async function loadProjectHistory() {
     }
     
     try {
-        
-        
         const response = await fetch(`/api/projects/${AppState.currentProjectId}/sessions`, {
             headers: { 'X-User-Id': AppState.currentUser?.id || '' }
         });
@@ -269,18 +521,16 @@ export async function loadProjectHistory() {
         }
         
         const data = await response.json();
-      
         
         if (data.success) {
             updateState('projectSessions', safeArray(data.sessions));
-            // ВАЖНО: передаём data.sessions напрямую
             renderHistoryList(data.sessions, data.current_session_id);
         } else {
             throw new Error(data.error || 'Ошибка загрузки истории');
         }
         
     } catch (error) {
-        
+        console.error('loadProjectHistory error:', error);
         if (historyList) {
             historyList.innerHTML = `
                 <div style="padding:40px;text-align:center;">
@@ -296,7 +546,9 @@ export async function loadProjectHistory() {
     }
 }
 
-
+// ============================================================
+// 12. ОТРИСОВКА ИСТОРИИ
+// ============================================================
 
 function renderHistoryList(sessions, currentSessionId) {
     const historyList = document.getElementById('historyList');
@@ -317,18 +569,15 @@ function renderHistoryList(sessions, currentSessionId) {
         const isCurrent = session.session_id === currentSessionId;
         const isActive = session.session_id === AppState.currentViewSessionId;
         
-        // ОПРЕДЕЛЯЕМ ТИП СЕССИИ
         const isKs2 = session.is_ks2 === 1;
         const sessionType = isKs2 ? '📄 КС-2' : '📊 Смета';
         const sessionTypeBg = isKs2 ? '#fef3c7' : '#e0e7ff';
         const sessionTypeColor = isKs2 ? '#d97706' : '#4f46e5';
         
-        // Иконка статуса
         let statusIcon = '✅';
         if (session.status === 'error') statusIcon = '❌';
         else if (session.status === 'started') statusIcon = '⏳';
         
-        // Сумма: для сметы — МР, для КС-2 — итог по документу
         let displayAmount = session.total_amount;
         let amountFormatted = '—';
         if (displayAmount && displayAmount > 0) {
@@ -379,23 +628,15 @@ function renderHistoryList(sessions, currentSessionId) {
     historyList.innerHTML = html;
 }
 
-// public/modules/projects.js
-
-// public/modules/projects.js
-
-// public/modules/projects.js
-
-// public/modules/projects.js
-
-// public/modules/projects.js
+// ============================================================
+// 13. ПРОСМОТР СЕССИИ ИЗ ИСТОРИИ
+// ============================================================
 
 export async function viewSessionFromHistory(sessionId) {
     if (!sessionId) {
         showError('ID сессии не указан');
         return;
     }
-    
-   
     
     try {
         showLoading();
@@ -404,7 +645,6 @@ export async function viewSessionFromHistory(sessionId) {
         const projectId = AppState.currentProjectId;
         if (!projectId) throw new Error('ID проекта не найден');
         
-        // Получаем информацию о сессии
         const sessionInfoResponse = await fetch(`/api/projects/${projectId}/sessions/${sessionId}`, {
             headers: { 'X-User-Id': AppState.currentUser?.id.toString() || '' }
         });
@@ -416,12 +656,8 @@ export async function viewSessionFromHistory(sessionId) {
         }
         
         const isKs2 = sessionInfo.session.is_ks2 === 1;
-       
         
         if (isKs2) {
-            // Загружаем КС-2 сессию
-         
-            
             const response = await fetch(`/api/ks2-sessions/${sessionId}`, {
                 headers: { 
                     'X-User-Id': AppState.currentUser?.id.toString() || ''
@@ -433,14 +669,11 @@ export async function viewSessionFromHistory(sessionId) {
             }
             
             const data = await response.json();
-          
             
             if (data.success) {
-                // Отображаем КС-2 результаты
                 if (window.displayKs2Session) {
                     window.displayKs2Session(data);
                 } else {
-                    // Fallback отображение
                     displayKs2SessionFallback(data);
                 }
                 showSuccess(`Загружен КС-2: ${data.session?.filename || 'Без имени'}`);
@@ -448,7 +681,6 @@ export async function viewSessionFromHistory(sessionId) {
                 throw new Error(data.error || 'Ошибка загрузки КС-2 сессии');
             }
         } else {
-            // Загружаем сметную сессию
             const response = await fetch(`/api/projects/${projectId}/sessions/${sessionId}`, {
                 headers: { 'X-User-Id': AppState.currentUser?.id.toString() || '' }
             });
@@ -468,18 +700,40 @@ export async function viewSessionFromHistory(sessionId) {
         updateHistoryActiveState(sessionId);
         
     } catch (error) {
-     
+        console.error('viewSessionFromHistory error:', error);
         showError(`Ошибка загрузки: ${error.message}`);
     } finally {
         hideLoading();
     }
 }
 
-// projects.js - в функции displayKs2SessionFallback
+// ============================================================
+// 14. ВСПОМОГАТЕЛЬНЫЕ ФУНКЦИИ
+// ============================================================
+
+function decodeFilename(filename) {
+    if (!filename) return '';
+    try {
+        let decoded = decodeURIComponent(filename);
+        if (decoded !== filename && /[а-яА-Я]/.test(decoded)) {
+            return decoded;
+        }
+    } catch (e) {}
+    
+    let result = filename;
+    const replacements = {
+        'Ð': 'С', 'µ': 'м', '°': ' ', 'Ñ': 'С', '': '',
+        'â': '-', 'â': '\'', 'â': '"', 'â': '"'
+    };
+    for (const [from, to] of Object.entries(replacements)) {
+        result = result.split(from).join(to);
+    }
+    
+    if (result !== filename) return result;
+    return filename;
+}
 
 function displayKs2SessionFallback(data) {
- 
-    
     const statsEl = document.getElementById('stats');
     const resultsEl = document.getElementById('results');
     const emptyStateEl = document.getElementById('emptyState');
@@ -504,27 +758,16 @@ function displayKs2SessionFallback(data) {
         emptyStateEl.style.display = 'none';
     }
     
-    // Отображаем таблицу КС-2
     if (typeof window.renderKs2Table === 'function') {
         window.renderKs2Table(data.items);
-        
     } else {
-      
-        // Показываем простую таблицу как fallback
-        displaySimpleKs2Table(data.items);
+        const tableBody = document.getElementById('ks2TableBody');
+        if (tableBody) {
+            tableBody.innerHTML = `<tr><td colspan="5" style="text-align:center;padding:40px;color:#9ca3af;">Нет данных для отображения</td></tr>`;
+        }
     }
 }
 
-function displaySimpleKs2Table(items) {
-    if (typeof window.renderKs2Table === 'function') {
-        window.renderKs2Table(items);
-        return;
-    }
-    const tableBody = document.getElementById('ks2TableBody');
-    if (!tableBody) return;
-    tableBody.innerHTML = `<tr><td colspan="5" style="text-align:center;padding:40px;color:#9ca3af;">Нет данных для отображения</td></tr>`;
-}
-// Обновление активного состояния в списке истории
 function updateHistoryActiveState(sessionId) {
     const historyItems = document.querySelectorAll('.history-item');
     historyItems.forEach(item => {
@@ -535,119 +778,4 @@ function updateHistoryActiveState(sessionId) {
             item.classList.remove('active');
         }
     });
-}
-
-export async function archiveProject(projectId) {
-    if (!confirm('Отправить проект в архив?')) return;
-    try {
-        const response = await fetch(`/api/projects/${projectId}/archive`, {
-            method: 'POST',
-            headers: { 'X-User-Id': AppState.currentUser?.id || '' }
-        });
-        const data = await response.json();
-        if (data.success) {
-            showSuccess('Проект отправлен в архив');
-            const project = AppState.allProjects.find(p => p.id === projectId);
-            if (project) project.status = 'archived';
-            if (AppState.currentProjectId === projectId) {
-                updateState('currentProjectId', null);
-                updateState('currentProject', null);
-            }
-            applyProjectFilter();
-        }
-    } catch (error) {
-        showError('Ошибка архивации проекта');
-    }
-}
-
-export async function restoreProject(projectId) {
-    try {
-        const response = await fetch(`/api/projects/${projectId}/restore`, {
-            method: 'POST',
-            headers: { 'X-User-Id': AppState.currentUser?.id || '' }
-        });
-        const data = await response.json();
-        if (data.success) {
-            showSuccess('Проект восстановлен');
-            const project = AppState.allProjects.find(p => p.id === projectId);
-            if (project) project.status = 'active';
-            applyProjectFilter();
-        }
-    } catch (error) {
-        showError('Ошибка восстановления проекта');
-    }
-}
-
-export async function deleteProject(projectId) {
-    if (!confirm('Удалить проект? Это действие нельзя отменить.')) return;
-    try {
-        const response = await fetch(`/api/projects/${projectId}`, {
-            method: 'DELETE',
-            headers: { 'X-User-Id': AppState.currentUser?.id || '' }
-        });
-        const data = await response.json();
-        if (data.success) {
-            showSuccess('Проект удален');
-            updateState('allProjects', AppState.allProjects.filter(p => p.id !== projectId));
-            if (AppState.currentProjectId === projectId) {
-                updateState('currentProjectId', null);
-                updateState('currentProject', null);
-            }
-            applyProjectFilter();
-        }
-    } catch (error) {
-        showError('Ошибка удаления проекта');
-    }
-}
-
-export function showNewProjectModal() {
-    const modal = document.getElementById('newProjectModal');
-    const input = document.getElementById('newProjectName');
-    if (modal) {
-        if (input) input.value = '';
-        modal.style.display = 'flex';
-    }
-}
-
-export function closeNewProjectModal() {
-    const modal = document.getElementById('newProjectModal');
-    if (modal) modal.style.display = 'none';
-}
-
-export async function createNewProject() {
-    const projectName = document.getElementById('newProjectName')?.value.trim();
-    if (!projectName) {
-        showError('Введите название проекта');
-        return;
-    }
-    closeNewProjectModal();
-    
-    try {
-        const response = await fetch('/api/projects', {
-            method: 'POST',
-            headers: {
-                'Content-Type': 'application/json',
-                'X-User-Id': AppState.currentUser?.id || ''
-            },
-            body: JSON.stringify({ projectName })
-        });
-        
-        const data = await response.json();
-        
-        if (data.success) {
-            showSuccess('Проект создан. Выберите его и загрузите файл.');
-            updateState('projectsLoaded', false);
-            updateState('currentProjectFilter', 'all');
-            
-            document.querySelectorAll('.project-filter-chip').forEach(chip => chip.classList.remove('active'));
-            const allChip = document.querySelector('.project-filter-chip[data-filter="all"]');
-            if (allChip) allChip.classList.add('active');
-            
-            await loadAllProjects();
-        } else {
-            throw new Error(data.error || 'Ошибка создания');
-        }
-    } catch (error) {
-        showError('Ошибка создания проекта');
-    }
 }

@@ -10,7 +10,7 @@ import {
 } from './modules/auth.js';
 import { 
     loadAllProjects, selectProject, openProject, archiveProject, restoreProject, 
-    deleteProject, filterProjectsByStatus, viewSessionFromHistory, 
+    deleteProject, filterProjectsByStatus, viewSessionFromHistory, changeProjectsPage,
     showNewProjectModal, closeNewProjectModal, createNewProject, loadProjectHistory
 } from './modules/projects.js';
 import { updateFileDisplay, resetFile, resetWorkspace, updateKs2Display, resetKs2 } from './modules/file-handler.js';
@@ -87,7 +87,8 @@ window.resetWorkspace = resetWorkspace;
 // Theme
 window.toggleTheme = toggleTheme;
 window.applyTheme = applyTheme;
-
+window.changeProjectsPage = changeProjectsPage;
+window.loadAllProjects = loadAllProjects;
 // Toggle details
 window.togglePositionDetails = function(idx) {
     const detailsRow = document.getElementById(`details-row-${idx}`);

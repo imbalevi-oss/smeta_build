@@ -4,18 +4,133 @@
 import { AppState, updateState } from './state.js';
 import { showLoading, hideLoading, showError, showSuccess } from './ui-notifications.js';
 import { safeArray, safeNumber, safeObject, escapeHtml } from '../utils/helpers.js';
-import { filterAndDisplayResults, showEstimateResultsView } from './results-renderer.js';
+import { filterAndDisplayResults, showEstimateResultsView, isProblemPosition,renderUnifiedTable } from './results-renderer.js';
 import { loadProjectHistory } from './projects.js';
 
 // ==================== ВСПОМОГАТЕЛЬНЫЕ ФУНКЦИИ ====================
 
-function isProblemPosition(pos) {
-    if (!pos) return false;
-    if (pos.isTextPosition === true || pos.isText === true || pos.is_text === 1) return true;
-    if (pos.statusCategory === 'text') return true;
-    return pos.statusCategory === 'warning' || pos.statusCategory === 'notallowed';
+
+
+export function renderFileTabs(filesInfo, activeIndex) {
+    const container = document.getElementById('fileTabs');
+    if (!container) return;
+    
+    if (!filesInfo || filesInfo.length <= 1) {
+        container.innerHTML = '';
+        container.style.display = 'none';
+        return;
+    }
+    
+    container.style.display = 'flex';
+    let html = '';
+    
+    for (let i = 0; i < filesInfo.length; i++) {
+        const file = filesInfo[i];
+        const isActive = (i === activeIndex);
+        const positions = file.positions || [];
+        const problemPositions = positions.filter(isProblemPosition);
+        const warningCount = problemPositions.filter(p => p.statusCategory === 'warning' || p.coefficientMatch === false).length;
+        const notAllowedCount = problemPositions.filter(p => p.statusCategory === 'notallowed' || p.isRestoration).length;
+        
+        const activeClass = isActive ? 'active' : '';
+        const amountFormatted = file.amount.toLocaleString('ru-RU');
+        
+        html += `
+            <div class="file-tab ${activeClass}" data-index="${i}" onclick="window.switchToFile(${i})">
+                <span class="tab-icon">📄</span>
+                <span class="tab-name" title="${escapeHtml(file.name)}">${escapeHtml(file.name.substring(0, 30))}</span>
+                ${warningCount > 0 ? `<span class="tab-badge">⚠️ ${warningCount}</span>` : ''}
+                ${notAllowedCount > 0 ? `<span class="tab-badge danger">❌ ${notAllowedCount}</span>` : ''}
+                <span class="tab-amount">${amountFormatted} ₽</span>
+            </div>
+        `;
+    }
+    
+    container.innerHTML = html;
 }
 
+// Переключение на файл по индексу
+export function switchToFile(index) {
+    const filesInfo = AppState.multipleFilesInfo;
+    if (!filesInfo || index < 0 || index >= filesInfo.length) return;
+    
+    updateState('activeFileIndex', index);
+    const fileData = filesInfo[index];
+    
+    // Обновляем статистику
+    updateStatsForFile(fileData);
+    
+    // Обновляем результаты (проблемные позиции)
+    const positions = fileData.positions || [];
+    const problemPositions = positions.filter(isProblemPosition);
+    updateState('currentResults', problemPositions);
+    
+    // Обновляем фильтры и таблицу
+    filterAndDisplayResults();
+    
+    // Обновляем активный класс вкладок
+    renderFileTabs(filesInfo, index);
+}
+
+// Обновление блока статистики для конкретного файла
+function updateStatsForFile(fileData) {
+    const statsContainer = document.getElementById('stats');
+    if (!statsContainer) return;
+    
+    const positions = fileData.positions || [];
+    const totalAmount = fileData.amount || 0;
+    const warningCount = positions.filter(p => p.statusCategory === 'warning' || p.coefficientMatch === false).length;
+    const notAllowedCount = positions.filter(p => p.statusCategory === 'notallowed' || p.isRestoration).length;
+    const textCount = positions.filter(p => p.statusCategory === 'text' || p.isTextPosition).length;
+    const totalMrRows = positions.reduce((sum, p) => sum + (p.mrDetails?.length || 0), 0);
+    
+    const statsHtml = `
+        <div style="background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); border-radius: 20px; padding: 24px; margin-bottom: 24px;">
+            <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px;">
+                <div>
+                    <div style="color: rgba(255,255,255,0.8); font-size: 13px; text-transform: uppercase; letter-spacing: 1px; margin-bottom: 8px;">
+                        📊 ${escapeHtml(fileData.name)}
+                    </div>
+                    <div style="color: white; font-size: 36px; font-weight: 800;">
+                        ${totalAmount.toLocaleString('ru-RU')} ₽
+                    </div>
+                    <div style="color: rgba(255,255,255,0.6); font-size: 12px; margin-top: 8px;">
+                        📋 Позиций: ${positions.length} | ⚠️ Обратите внимание: ${warningCount} | ❌ Нельзя применить: ${notAllowedCount}
+                        ${totalMrRows > 0 ? ` | 📦 МР: ${totalMrRows} строк` : ''}
+                        ${textCount > 0 ? ` | 📝 Цена поставщика: ${textCount}` : ''}
+                    </div>
+                </div>
+            </div>
+        </div>
+        
+        <div class="stats-grid" style="display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px; margin-bottom: 24px;">
+            <div class="stat-item" style="background: white; border-radius: 16px; padding: 20px; text-align: center; border: 1px solid #e5e7eb;">
+                <div style="font-size: 28px; font-weight: 800; color: #3b82f6;">${positions.length}</div>
+                <div style="font-size: 12px; color: #6b7280; margin-top: 4px;">📋 Всего позиций</div>
+            </div>
+            <div class="stat-item" style="background: white; border-radius: 16px; padding: 20px; text-align: center; border: 1px solid #e5e7eb;">
+                <div style="font-size: 28px; font-weight: 800; color: #f59e0b;">${warningCount}</div>
+                <div style="font-size: 12px; color: #6b7280; margin-top: 4px;">⚠️ Обратите внимание</div>
+            </div>
+            <div class="stat-item" style="background: white; border-radius: 16px; padding: 20px; text-align: center; border: 1px solid #e5e7eb;">
+                <div style="font-size: 28px; font-weight: 800; color: #ef4444;">${notAllowedCount}</div>
+                <div style="font-size: 12px; color: #6b7280; margin-top: 4px;">❌ Нельзя применить</div>
+            </div>
+            <div class="stat-item" style="background: white; border-radius: 16px; padding: 20px; text-align: center; border: 1px solid #e5e7eb;">
+                <div style="font-size: 28px; font-weight: 800; color: #10b981;">${totalMrRows}</div>
+                <div style="font-size: 12px; color: #6b7280; margin-top: 4px;">📦 МР строк</div>
+            </div>
+        </div>
+    `;
+    
+    statsContainer.innerHTML = statsHtml;
+    statsContainer.classList.remove('hidden');
+    statsContainer.style.display = 'block';
+}
+
+// Экспортируем для глобального доступа (onclick)
+window.switchToFile = switchToFile;
+window.renderFileTabs = renderFileTabs;
 /**
  * Отображение общей статистики (главная сумма – общая по смете)
  */
@@ -105,7 +220,7 @@ export async function uploadNewVersionToProject() {
     const originalText = submitBtn?.innerHTML || 'Анализировать';
     if (submitBtn) {
         submitBtn.disabled = true;
-        submitBtn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Загрузка и анализ...';
+       
     }
     showLoading();
 
@@ -157,7 +272,8 @@ export async function uploadNewVersionToProject() {
 }
 // modules/analysis.js
 
-function displayMultipleEstimateResults(data) {
+// ===== НОВАЯ ВЕРСИЯ displayMultipleEstimateResults =====
+export function displayMultipleEstimateResults(data) {
     const resultsContainer = document.getElementById('results');
     const statsContainer = document.getElementById('stats');
     const emptyState = document.getElementById('emptyState');
@@ -188,122 +304,25 @@ function displayMultipleEstimateResults(data) {
     updateState('currentResults', allPositions.filter(isProblemPosition));
     updateState('multipleEstimateResults', data);
     updateState('multipleFilesInfo', filesInfo);
-    // Сохраняем все позиции для общей кнопки копирования
     updateState('allMultiplePositions', allPositions);
+    updateState('activeFileIndex', 0);
     
-    // ========== СТАТИСТИКА С ОБЩЕЙ КНОПКОЙ ==========
-    const statsHtml = `
-        <div style="background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); border-radius: 20px; padding: 24px; margin-bottom: 24px;">
-            <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px;">
-                <div>
-                    <div style="color: rgba(255,255,255,0.8); font-size: 13px; text-transform: uppercase; letter-spacing: 1px; margin-bottom: 8px;">
-                        📊 АНАЛИЗ НЕСКОЛЬКИХ СМЕТ
-                    </div>
-                    <div style="color: white; font-size: 36px; font-weight: 800;">
-                        ${totalAmount.toLocaleString('ru-RU')} ₽
-                    </div>
-                    <div style="color: rgba(255,255,255,0.6); font-size: 12px; margin-top: 8px;">
-                        📄 Файлов: ${filesInfo.length} | 📋 Позиций: ${allPositions.length}
-                    </div>
-                </div>
-                <div style="display: flex; gap: 10px; flex-wrap: wrap;">
-                    <!-- ОБЩАЯ КНОПКА КОПИРОВАНИЯ -->
-                    <button onclick="window.copyAllFilesReport()" class="btn-sm" style="
-                        background: white;
-                        color: #667eea;
-                        padding: 10px 20px;
-                        border-radius: 12px;
-                        border: none;
-                        font-weight: 700;
-                        font-size: 14px;
-                        cursor: pointer;
-                        display: inline-flex;
-                        align-items: center;
-                        gap: 8px;
-                        box-shadow: 0 4px 12px rgba(0,0,0,0.15);
-                        transition: all 0.2s ease;
-                    " onmouseenter="this.style.transform='translateY(-2px)'; this.style.boxShadow='0 6px 20px rgba(0,0,0,0.2)';" onmouseleave="this.style.transform='translateY(0)'; this.style.boxShadow='0 4px 12px rgba(0,0,0,0.15)';">
-                        <i class="fas fa-copy"></i> Копировать письмо (все файлы)
-                    </button>
-                    <button onclick="window.generateFullReport()" class="btn-sm" style="
-                        background: rgba(255,255,255,0.2);
-                        color: white;
-                        padding: 10px 20px;
-                        border-radius: 12px;
-                        border: 1px solid rgba(255,255,255,0.3);
-                        font-weight: 600;
-                        font-size: 14px;
-                        cursor: pointer;
-                        display: inline-flex;
-                        align-items: center;
-                        gap: 8px;
-                        transition: all 0.2s ease;
-                    " onmouseenter="this.style.background='rgba(255,255,255,0.3)'" onmouseleave="this.style.background='rgba(255,255,255,0.2)'">
-                        <i class="fas fa-file-alt"></i> Полный отчёт
-                    </button>
-                </div>
-            </div>
-        </div>
-        
-        <div class="stats-grid" style="display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px; margin-bottom: 24px;">
-            <div class="stat-item" style="background: white; border-radius: 16px; padding: 20px; text-align: center; border: 1px solid #e5e7eb;">
-                <div style="font-size: 28px; font-weight: 800; color: #3b82f6;">${filesInfo.length}</div>
-                <div style="font-size: 12px; color: #6b7280; margin-top: 4px;">📄 Файлов</div>
-            </div>
-            <div class="stat-item" style="background: white; border-radius: 16px; padding: 20px; text-align: center; border: 1px solid #e5e7eb;">
-                <div style="font-size: 28px; font-weight: 800; color: #10b981;">${allPositions.length}</div>
-                <div style="font-size: 12px; color: #6b7280; margin-top: 4px;">📋 Позиций всего</div>
-            </div>
-            <div class="stat-item" style="background: white; border-radius: 16px; padding: 20px; text-align: center; border: 1px solid #e5e7eb;">
-                <div style="font-size: 28px; font-weight: 800; color: #f59e0b;">${allPositions.filter(p => p.statusCategory === 'warning').length}</div>
-                <div style="font-size: 12px; color: #6b7280; margin-top: 4px;">⚠️ Обратите внимание</div>
-            </div>
-            <div class="stat-item" style="background: white; border-radius: 16px; padding: 20px; text-align: center; border: 1px solid #e5e7eb;">
-                <div style="font-size: 28px; font-weight: 800; color: #ef4444;">${allPositions.filter(p => p.statusCategory === 'notallowed').length}</div>
-                <div style="font-size: 12px; color: #6b7280; margin-top: 4px;">❌ Нельзя применить</div>
-            </div>
-        </div>
-        
-        <!-- Детали по каждому файлу -->
-        <div style="margin-bottom: 24px;">
-            <div style="font-weight: 600; margin-bottom: 12px; color: #374151;">📄 Файлы в анализе:</div>
-            <div style="display: flex; flex-wrap: wrap; gap: 12px;">
-                ${filesInfo.map((f, idx) => `
-                    <div style="background: #f8fafc; border-radius: 12px; padding: 10px 16px; border: 1px solid #e2e8f0; display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
-                        <i class="fas fa-file-excel" style="color: #217346;"></i>
-                        <span style="font-weight: 500; max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px;">${escapeHtml(f.name)}</span>
-                        <span style="background: #e2e8f0; padding: 2px 10px; border-radius: 12px; font-size: 11px;">${f.positionsCount} поз.</span>
-                        <span style="font-weight: 700; color: #059669; font-size: 13px;">${f.amount.toLocaleString('ru-RU')} ₽</span>
-                        ${f.sessionId ? `<button onclick="window.loadSingleEstimateResult('${f.sessionId}')" class="btn-sm btn-secondary" style="padding: 2px 10px; font-size: 11px;">Открыть</button>` : ''}
-                    </div>
-                `).join('')}
-            </div>
-        </div>
-    `;
-    
-    if (statsContainer) {
-        statsContainer.innerHTML = statsHtml;
-        statsContainer.classList.remove('hidden');
-        statsContainer.style.display = 'block';
+    // Показываем блок результатов
+    if (resultsContainer) {
+        resultsContainer.classList.remove('hidden');
+        resultsContainer.style.display = 'block';
     }
-    
-    // ... остальной код (отображение таблицы с позициями)
-    const hasProblems = allPositions.some(isProblemPosition);
-    
-    if (hasProblems) {
-        if (resultsContainer) {
-            resultsContainer.classList.remove('hidden');
-            resultsContainer.style.display = 'block';
-        }
-        if (emptyState) {
-            emptyState.classList.add('hidden');
-            emptyState.style.display = 'none';
-        }
-        showEstimateResultsView();
-        filterAndDisplayResults();
-    } else {
-        // ... пустое состояние
+    if (emptyState) {
+        emptyState.classList.add('hidden');
+        emptyState.style.display = 'none';
     }
+    showEstimateResultsView();
+    
+    // Рендерим вкладки
+    renderFileTabs(filesInfo, 0);
+    
+    // Переключаемся на первый файл
+    switchToFile(0);
     
     // Показываем кнопки
     showActionButtons(true);
