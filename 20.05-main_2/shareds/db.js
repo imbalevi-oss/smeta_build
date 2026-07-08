@@ -173,6 +173,57 @@ function getMoscowISOString() {
     const moscowTime = new Date(date.toLocaleString('en-US', { timeZone: 'Europe/Moscow' }));
     return moscowTime.toISOString();
 }
+// shareds/db.js - ДОБАВИТЬ В КОНЕЦ ФАЙЛА
+
+// ==================== ТРИГГЕРНЫЕ ТАБЛИЦЫ ====================
+
+// shareds/db.js - ДОБАВИТЬ В КОНЕЦ ФАЙЛА
+
+// ==================== ТРИГГЕРНЫЕ ТАБЛИЦЫ ====================
+
+async function createTriggerTables() {
+    // Таблица триггерных кодов
+    await createTableIfNotExists('trigger_codes', `
+        CREATE TABLE trigger_codes (
+            id INT IDENTITY(1,1) PRIMARY KEY,
+            trigger_code NVARCHAR(255) NOT NULL,
+            trigger_code_normalized NVARCHAR(255) NOT NULL,
+            mode NVARCHAR(20) NOT NULL DEFAULT 'block',
+            description NVARCHAR(MAX),
+            is_active INT DEFAULT 1,
+            created_by NVARCHAR(100),
+            created_at DATETIME2 DEFAULT DATEADD(hour, 3, GETUTCDATE()),
+            updated_at DATETIME2,
+            CONSTRAINT UQ_trigger_codes_trigger UNIQUE (trigger_code_normalized)
+        )
+    `);
+
+    // Таблица целевых кодов
+    await createTableIfNotExists('trigger_code_targets', `
+        CREATE TABLE trigger_code_targets (
+            id INT IDENTITY(1,1) PRIMARY KEY,
+            trigger_id INT NOT NULL,
+            target_code NVARCHAR(255) NOT NULL,
+            target_code_normalized NVARCHAR(255) NOT NULL,
+            target_type NVARCHAR(20) NOT NULL DEFAULT 'blocked',
+            description NVARCHAR(MAX),
+            created_at DATETIME2 DEFAULT DATEADD(hour, 3, GETUTCDATE()),
+            FOREIGN KEY (trigger_id) REFERENCES trigger_codes(id) ON DELETE CASCADE,
+            CONSTRAINT UQ_trigger_targets UNIQUE (trigger_id, target_code_normalized)
+        )
+    `);
+
+    // Индексы
+    try { await run(`CREATE INDEX idx_trigger_codes_trigger ON trigger_codes (trigger_code_normalized)`); } catch(e) {}
+    try { await run(`CREATE INDEX idx_trigger_codes_mode ON trigger_codes (mode)`); } catch(e) {}
+    try { await run(`CREATE INDEX idx_trigger_codes_active ON trigger_codes (is_active)`); } catch(e) {}
+    try { await run(`CREATE INDEX idx_trigger_targets_trigger ON trigger_code_targets (trigger_id)`); } catch(e) {}
+    try { await run(`CREATE INDEX idx_trigger_targets_target ON trigger_code_targets (target_code_normalized)`); } catch(e) {}
+}
+
+// ДОБАВИТЬ В ЭКСПОРТ
+
+// Экспорт новой функции
 
 module.exports = {
     getPool,
@@ -182,6 +233,7 @@ module.exports = {
     run,
     getLastInsertId,
     tableExists,
+    createTriggerTables,
     columnExists,
     createTableIfNotExists,
     addColumnIfNotExists,

@@ -248,22 +248,65 @@ async function loadAnalytics() {
 }
 
 // ==================== ОТРИСОВКА ТАБЛИЦ ====================
+// admin.js - ЗАМЕНИТЬ функцию renderExactTable() на эту версию
+
 function renderExactTable(codes) {
     const tbody = document.getElementById('exactTableBody');
     if (!tbody) return;
     
     if (!codes || codes.length === 0) {
-        tbody.innerHTML = '<tr><td colspan="8" class="text-center py-8 text-gray-500">Нет данных</td></tr>';
+        tbody.innerHTML = '<tr><td colspan="9" class="text-center py-8 text-gray-500">Нет данных</td></tr>';
         return;
     }
     
     const sorted = [...codes].sort((a, b) => b.id - a.id);
     tbody.innerHTML = sorted.map(code => {
         const statusClass = (code.status || '').replace(/[^а-яёa-z0-9]/gi, '-');
+        
+        // ===== МНОЖЕСТВЕННЫЕ КОЭФФИЦИЕНТЫ =====
         let coeffDisplay = '-';
-        if (code.has_coefficient) {
-            coeffDisplay = code.coefficient_value ? `${code.coefficient_value} (${code.coefficient_type === 'increasing' ? '↑' : '↓'})` : (code.coefficient_type === 'increasing' ? 'Повышающий' : 'Понижающий');
+        let checkDisplay = '-';
+        let hasMultiple = false;
+        let coeffs = [];
+        
+        // Пытаемся распарсить JSON
+        if (code.coefficients_json) {
+            try {
+                coeffs = JSON.parse(code.coefficients_json);
+                if (coeffs.length > 0) hasMultiple = true;
+            } catch(e) {}
         }
+        
+        // Если JSON пуст, используем старые поля
+        if (coeffs.length === 0 && code.coefficient_value !== null && code.coefficient_value !== undefined) {
+            coeffs = [{
+                coefficient_value: code.coefficient_value,
+                coefficient_type: code.coefficient_type || 'increasing',
+                coefficient_name: 'Основной коэффициент',
+                description: '',
+                check_coefficient: code.check_coefficient === 1 || code.check_coefficient === true,
+                priority: 0
+            }];
+        }
+        
+        // Проверка наличия коэффициентов для проверки
+        const hasCheck = coeffs.some(c => c.check_coefficient === true || c.check_coefficient === 1);
+        checkDisplay = hasCheck ? '✅' : '❌';
+        
+        if (coeffs.length === 0) {
+            coeffDisplay = '-';
+        } else if (coeffs.length === 1) {
+            const val = coeffs[0].coefficient_value;
+            const type = coeffs[0].coefficient_type === 'increasing' ? '↑' : '↓';
+            coeffDisplay = `${val} (${type})`;
+            if (hasCheck) coeffDisplay += ' ✅';
+        } else {
+            const checkCount = coeffs.filter(c => c.check_coefficient === true || c.check_coefficient === 1).length;
+            coeffDisplay = `📊 ${coeffs.length} коэф.${checkCount > 0 ? ` (${checkCount} провер.)` : ''}`;
+            // Делаем кликабельным для открытия модалки
+            coeffDisplay = `<span class="coeff-multiple" onclick="event.stopPropagation(); openCoefficientsModal(${code.id}, 'exact', '${escapeHtml(code.code)}')" style="cursor:pointer; color:#8b5cf6; text-decoration:underline dotted;">${coeffDisplay}</span>`;
+        }
+        
         return `
             <tr>
                 <td class="font-mono">${code.id}</td>
@@ -271,16 +314,20 @@ function renderExactTable(codes) {
                 <td>${escapeHtml(code.description || '-')}</td>
                 <td><span class="status-badge status-${statusClass}">${code.status}</span></td>
                 <td class="text-center">${code.is_exact ? '✅' : '❌'}</td>
-                <td class="text-center">${code.has_coefficient ? '✅' : '❌'}</td>
+                <td class="text-center">${coeffs.length > 0 ? '✅' : '❌'}</td>
                 <td class="text-center">${coeffDisplay}</td>
+                <td class="text-center">${checkDisplay}</td>
                 <td class="text-center">
                     <button onclick="openEditExactModal(${code.id})" class="text-indigo-600"><i class="fas fa-edit"></i></button>
+                    <button onclick="openCoefficientsModal(${code.id}, 'exact', '${escapeHtml(code.code)}')" class="text-purple-600" title="Управление коэффициентами"><i class="fas fa-cog"></i></button>
                     <button onclick="deleteExactCode(${code.id})" class="text-red-600 ml-2"><i class="fas fa-trash"></i></button>
                 </td>
             </tr>
         `;
     }).join('');
 }
+
+// admin.js - ЗАМЕНИТЬ функцию renderParentTable() на эту версию
 
 function renderParentTable(codes) {
     const tbody = document.getElementById('parentTableBody');
@@ -294,26 +341,60 @@ function renderParentTable(codes) {
     const sorted = [...codes].sort((a, b) => b.id - a.id);
     tbody.innerHTML = sorted.map(code => {
         const statusClass = (code.status || '').replace(/[^а-яёa-z0-9]/gi, '-');
+        
+        // ===== МНОЖЕСТВЕННЫЕ КОЭФФИЦИЕНТЫ =====
         let coeffDisplay = '-';
-        if (code.has_coefficient) {
-            coeffDisplay = code.coefficient_value ? `${code.coefficient_value} (${code.coefficient_type === 'increasing' ? '↑' : '↓'})` : (code.coefficient_type === 'increasing' ? 'Повышающий' : 'Понижающий');
+        let hasMultiple = false;
+        let coeffs = [];
+        
+        if (code.coefficients_json) {
+            try {
+                coeffs = JSON.parse(code.coefficients_json);
+                if (coeffs.length > 0) hasMultiple = true;
+            } catch(e) {}
         }
+        
+        if (coeffs.length === 0 && code.coefficient_value !== null && code.coefficient_value !== undefined) {
+            coeffs = [{
+                coefficient_value: code.coefficient_value,
+                coefficient_type: code.coefficient_type || 'increasing',
+                coefficient_name: 'Основной коэффициент',
+                description: '',
+                check_coefficient: code.check_coefficient === 1 || code.check_coefficient === true,
+                priority: 0
+            }];
+        }
+        
+        if (coeffs.length === 0) {
+            coeffDisplay = '-';
+        } else if (coeffs.length === 1) {
+            const val = coeffs[0].coefficient_value;
+            const type = coeffs[0].coefficient_type === 'increasing' ? '↑' : '↓';
+            coeffDisplay = `${val} (${type})`;
+        } else {
+            coeffDisplay = `📊 ${coeffs.length} коэф.`;
+            coeffDisplay = `<span class="coeff-multiple" onclick="event.stopPropagation(); openCoefficientsModal(${code.id}, 'parent', '${escapeHtml(code.code)}')" style="cursor:pointer; color:#8b5cf6; text-decoration:underline dotted;">${coeffDisplay}</span>`;
+        }
+        
         return `
             <tr>
                 <td class="font-mono">${code.id}</td>
                 <td class="font-mono">${escapeHtml(code.code)}</td>
                 <td>${escapeHtml(code.description || '-')}</td>
                 <td><span class="status-badge status-${statusClass}">${code.status}</span></td>
-                <td class="text-center">${code.has_coefficient ? '✅' : '❌'}</td>
+                <td class="text-center">${coeffs.length > 0 ? '✅' : '❌'}</td>
                 <td class="text-center">${coeffDisplay}</td>
                 <td class="text-center">
                     <button onclick="openEditParentModal(${code.id})" class="text-indigo-600"><i class="fas fa-edit"></i></button>
+                    <button onclick="openCoefficientsModal(${code.id}, 'parent', '${escapeHtml(code.code)}')" class="text-purple-600" title="Управление коэффициентами"><i class="fas fa-cog"></i></button>
                     <button onclick="deleteParentCode(${code.id})" class="text-red-600 ml-2"><i class="fas fa-trash"></i></button>
                 </td>
             </tr>
         `;
     }).join('');
 }
+
+// admin.js - ЗАМЕНИТЬ функцию renderHierarchicalTable() на эту версию
 
 function renderHierarchicalTable(codes) {
     const tbody = document.getElementById('hierarchicalTableBody');
@@ -328,10 +409,39 @@ function renderHierarchicalTable(codes) {
     const sorted = [...codes].sort((a, b) => a.level - b.level);
     tbody.innerHTML = sorted.map(code => {
         const statusClass = (code.status || '').replace(/[^а-яёa-z0-9]/gi, '-');
+        
+        // ===== МНОЖЕСТВЕННЫЕ КОЭФФИЦИЕНТЫ =====
         let coeffDisplay = '-';
-        if (code.has_coefficient) {
-            coeffDisplay = code.coefficient_value ? `${code.coefficient_value} (${code.coefficient_type === 'increasing' ? '↑' : '↓'})` : (code.coefficient_type === 'increasing' ? 'Повышающий' : 'Понижающий');
+        let coeffs = [];
+        
+        if (code.coefficients_json) {
+            try {
+                coeffs = JSON.parse(code.coefficients_json);
+            } catch(e) {}
         }
+        
+        if (coeffs.length === 0 && code.coefficient_value !== null && code.coefficient_value !== undefined) {
+            coeffs = [{
+                coefficient_value: code.coefficient_value,
+                coefficient_type: code.coefficient_type || 'increasing',
+                coefficient_name: 'Основной коэффициент',
+                description: '',
+                check_coefficient: code.check_coefficient === 1 || code.check_coefficient === true,
+                priority: 0
+            }];
+        }
+        
+        if (coeffs.length === 0) {
+            coeffDisplay = '-';
+        } else if (coeffs.length === 1) {
+            const val = coeffs[0].coefficient_value;
+            const type = coeffs[0].coefficient_type === 'increasing' ? '↑' : '↓';
+            coeffDisplay = `${val} (${type})`;
+        } else {
+            coeffDisplay = `📊 ${coeffs.length} коэф.`;
+            coeffDisplay = `<span class="coeff-multiple" onclick="event.stopPropagation(); openCoefficientsModal(${code.id}, 'hierarchical', '${escapeHtml(code.code)}')" style="cursor:pointer; color:#8b5cf6; text-decoration:underline dotted;">${coeffDisplay}</span>`;
+        }
+        
         return `
             <tr>
                 <td class="font-mono">${code.id}</td>
@@ -339,10 +449,11 @@ function renderHierarchicalTable(codes) {
                 <td class="font-mono">${escapeHtml(code.code)}</td>
                 <td>${escapeHtml(code.description || '-')}</td>
                 <td><span class="status-badge status-${statusClass}">${code.status}</span></td>
-                <td class="text-center">${code.has_coefficient ? '✅' : '❌'}</td>
+                <td class="text-center">${coeffs.length > 0 ? '✅' : '❌'}</td>
                 <td class="text-center">${coeffDisplay}</td>
                 <td class="text-center">
                     <button onclick="openEditHierarchicalModal(${code.id})" class="text-indigo-600"><i class="fas fa-edit"></i></button>
+                    <button onclick="openCoefficientsModal(${code.id}, 'hierarchical', '${escapeHtml(code.code)}')" class="text-purple-600" title="Управление коэффициентами"><i class="fas fa-cog"></i></button>
                     <button onclick="deleteHierarchicalCode(${code.id})" class="text-red-600 ml-2"><i class="fas fa-trash"></i></button>
                 </td>
             </tr>
@@ -543,6 +654,8 @@ async function deleteExactCode(id) {
 
 // admin.js - ДОБАВИТЬ В ФУНКЦИЮ openAddExactModal()
 
+// admin.js - ЗАМЕНИТЬ функцию openAddExactModal() на эту версию
+
 function openAddExactModal() {
     const modalBody = document.getElementById('modalBody');
     if (!modalBody) return;
@@ -569,47 +682,193 @@ function openAddExactModal() {
                 <input type="checkbox" id="newExactRestoration"> Реставрационный код
             </label>
         </div>
+        
+        <!-- ===== КОЭФФИЦИЕНТЫ (МНОЖЕСТВЕННЫЕ) ===== -->
         <div class="form-group">
-            <label style="display:flex; align-items:center; gap:8px; cursor:pointer;">
-                <input type="checkbox" id="newExactHasCoefficient"> Имеет коэффициент
+            <label style="display:flex; justify-content:space-between; align-items:center;">
+                <span><i class="fas fa-cog"></i> Коэффициенты</span>
+                <button type="button" onclick="addNewCoeffRow()" class="btn-primary btn-sm" style="padding:4px 12px; font-size:12px;">
+                    <i class="fas fa-plus"></i> Добавить коэффициент
+                </button>
             </label>
-        </div>
-        <div id="newCoefficientContainer" style="display:none;">
-            <div class="form-group">
-                <label>Числовое значение коэффициента</label>
-                <input type="number" id="newExactCoefficientValue" step="0.01" placeholder="Например: 0.82, 1.15" style="width:100%; padding:10px; border:1px solid #e5e7eb; border-radius:10px;">
+            <div id="newCoefficientsContainer" style="max-height:200px; overflow-y:auto; border:1px solid #e5e7eb; border-radius:8px; padding:10px; margin-top:6px;">
+                <p class="text-center text-gray-500 py-2" style="font-size:13px;" id="newCoeffEmptyMsg">Нет коэффициентов</p>
             </div>
-            <div class="form-group">
-                <label>Тип коэффициента</label>
-                <select id="newExactCoefficientType" style="width:100%; padding:10px; border:1px solid #e5e7eb; border-radius:10px;">
-                    <option value="increasing">Повышающий (>1)</option>
-                    <option value="decreasing">Понижающий (<1)</option>
-                </select>
-            </div>
+            <p style="font-size:11px; color:#6b7280; margin-top:4px;">
+                <i class="fas fa-info-circle"></i> Добавьте несколько коэффициентов для проверки в смете
+            </p>
         </div>
-        <div class="form-group">
-            <label style="display:flex; align-items:center; gap:8px; cursor:pointer;">
-                <input type="checkbox" id="newExactCheckCoefficient"> 
-                <span><i class="fas fa-check-double"></i> Проверять коэффициент при анализе</span>
-            </label>
-            <p style="font-size:11px; color:#6b7280; margin-top:4px; margin-left:24px;">Если включено, система будет проверять соответствие коэффициента в смете указанному значению</p>
-        </div>
+        
         <div style="display: flex; justify-content: flex-end; gap: 12px; margin-top: 20px;">
             <button onclick="closeModal()" class="btn-outline" style="padding:8px 16px; background:transparent; border:1px solid #e5e7eb; border-radius:10px; cursor:pointer;">Отмена</button>
-            <button onclick="saveExactCode()" class="btn-primary" style="padding:8px 16px; background:linear-gradient(135deg, #8b5cf6, #7c3aed); border:none; border-radius:10px; color:white; cursor:pointer;">Сохранить</button>
+            <button onclick="saveExactCodeWithCoeffs()" class="btn-primary" style="padding:8px 16px; background:linear-gradient(135deg, #8b5cf6, #7c3aed); border:none; border-radius:10px; color:white; cursor:pointer;">
+                <i class="fas fa-save"></i> Сохранить
+            </button>
         </div>
     `;
     
-    // Обработчик для показа/скрытия блока коэффициента
-    const coeffCheckbox = document.getElementById('newExactHasCoefficient');
-    const coeffContainer = document.getElementById('newCoefficientContainer');
-    if (coeffCheckbox && coeffContainer) {
-        coeffCheckbox.onclick = function() {
-            coeffContainer.style.display = this.checked ? 'block' : 'none';
-        };
+    openModal('Добавление точного кода');
+}
+
+// ===== НОВЫЕ ФУНКЦИИ ДЛЯ ДОБАВЛЕНИЯ КОЭФФИЦИЕНТОВ В МОДАЛКАХ СОЗДАНИЯ =====
+
+function addNewCoeffRow(value = '', type = 'increasing', name = '', desc = '', check = true, priority = 0) {
+    const container = document.getElementById('newCoefficientsContainer');
+    if (!container) return;
+    
+    // Убираем сообщение "Нет коэффициентов"
+    const emptyMsg = document.getElementById('newCoeffEmptyMsg');
+    if (emptyMsg) emptyMsg.remove();
+    
+    const row = document.createElement('div');
+    row.className = 'new-coeff-row';
+    row.style.cssText = 'display:flex; gap:6px; align-items:center; padding:6px; background:#f9fafb; border-radius:6px; margin-bottom:6px; flex-wrap:wrap;';
+    row.innerHTML = `
+        <input type="number" step="0.01" class="new-coeff-value" value="${value}" placeholder="Знач." style="width:70px; padding:4px 8px; border:1px solid #e5e7eb; border-radius:6px; font-size:12px;">
+        <select class="new-coeff-type" style="width:120px; padding:4px 8px; border:1px solid #e5e7eb; border-radius:6px; font-size:12px;">
+            <option value="increasing" ${type === 'increasing' ? 'selected' : ''}>⬆ Повышающий</option>
+            <option value="decreasing" ${type === 'decreasing' ? 'selected' : ''}>⬇ Понижающий</option>
+            <option value="custom" ${type === 'custom' ? 'selected' : ''}>✏️ Пользовательский</option>
+        </select>
+        <input type="text" class="new-coeff-name" value="${escapeHtml(name)}" placeholder="Название" style="flex:1; min-width:80px; padding:4px 8px; border:1px solid #e5e7eb; border-radius:6px; font-size:12px;">
+        <input type="text" class="new-coeff-desc" value="${escapeHtml(desc)}" placeholder="Описание" style="flex:1; min-width:100px; padding:4px 8px; border:1px solid #e5e7eb; border-radius:6px; font-size:12px;">
+        <label style="display:flex; align-items:center; gap:4px; font-size:11px; white-space:nowrap;">
+            <input type="checkbox" class="new-coeff-check" ${check ? 'checked' : ''}> Проверять
+        </label>
+        <input type="number" class="new-coeff-priority" value="${priority}" placeholder="Пр." style="width:50px; padding:4px 8px; border:1px solid #e5e7eb; border-radius:6px; font-size:12px;">
+        <button type="button" onclick="removeNewCoeffRow(this)" class="text-red-600" style="background:none; border:none; cursor:pointer; font-size:14px; padding:0 4px;">
+            <i class="fas fa-times"></i>
+        </button>
+    `;
+    container.appendChild(row);
+}
+
+function removeNewCoeffRow(button) {
+    const row = button.closest('.new-coeff-row');
+    const container = document.getElementById('newCoefficientsContainer');
+    if (!container) return;
+    
+    const rows = container.querySelectorAll('.new-coeff-row');
+    if (rows.length <= 1) {
+        // Если это последняя строка, показываем сообщение
+        container.innerHTML = '<p class="text-center text-gray-500 py-2" style="font-size:13px;" id="newCoeffEmptyMsg">Нет коэффициентов</p>';
+        return;
+    }
+    row.remove();
+}
+
+// ===== НОВАЯ ФУНКЦИЯ СОХРАНЕНИЯ С КОЭФФИЦИЕНТАМИ =====
+
+async function saveExactCodeWithCoeffs() {
+    const codeInput = document.getElementById('newExactCode');
+    const descInput = document.getElementById('newExactDesc');
+    const statusSelect = document.getElementById('newExactStatus');
+    const restorationCheckbox = document.getElementById('newExactRestoration');
+    
+    if (!codeInput) {
+        showError('Ошибка: элемент формы не найден');
+        return;
     }
     
-    openModal('Добавление точного кода');
+    const code = codeInput.value.trim();
+    const description = descInput ? descInput.value : '';
+    const status = statusSelect ? statusSelect.value : 'Доступен';
+    const isRestoration = restorationCheckbox ? restorationCheckbox.checked : false;
+    
+    if (!code) {
+        showError('Введите код');
+        return;
+    }
+    
+    // Проверка на дубликат
+    if (currentExactCodes && currentExactCodes.some(c => c.code === code)) {
+        showError('Такой код уже существует в базе!');
+        return;
+    }
+    
+    // Собираем коэффициенты
+    const coeffRows = document.querySelectorAll('#newCoefficientsContainer .new-coeff-row');
+    const coefficients = [];
+    
+    coeffRows.forEach(row => {
+        // Пропускаем строку-заглушку
+        if (row.querySelector('.text-center.text-gray-500')) return;
+        
+        const valueInput = row.querySelector('.new-coeff-value');
+        const value = parseFloat(valueInput?.value);
+        
+        if (isNaN(value) || value === 0) return;
+        
+        coefficients.push({
+            coefficient_value: value,
+            coefficient_type: row.querySelector('.new-coeff-type')?.value || 'increasing',
+            coefficient_name: row.querySelector('.new-coeff-name')?.value || '',
+            description: row.querySelector('.new-coeff-desc')?.value || '',
+            check_coefficient: row.querySelector('.new-coeff-check')?.checked || false,
+            priority: parseInt(row.querySelector('.new-coeff-priority')?.value) || 0
+        });
+    });
+    
+    try {
+        showLoading();
+        
+        // 1. Создаём код
+        const response = await fetch('/api/codes/exact', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ 
+                Code: code, 
+                Description: description, 
+                Status: status,
+                IsRestoration: isRestoration, 
+                HasCoefficient: coefficients.length > 0,
+                CoefficientValue: coefficients.length > 0 ? coefficients[0].coefficient_value : null,
+                CoefficientType: coefficients.length > 0 ? coefficients[0].coefficient_type : 'none',
+                CheckCoefficient: coefficients.some(c => c.check_coefficient) ? 1 : 0,
+                IsExact: true, 
+                adminName: currentAdmin?.username || 'admin'
+            })
+        });
+        
+        const data = await response.json();
+        
+        if (!response.ok) {
+            showError(data.error || 'Ошибка при добавлении кода');
+            hideLoading();
+            return;
+        }
+        
+        const newCodeId = data.id;
+        
+        // 2. Сохраняем коэффициенты
+        if (coefficients.length > 0 && newCodeId) {
+            const coeffRes = await fetch(`/api/codes/exact/${newCodeId}/coefficients`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    coefficients: coefficients,
+                    adminName: currentAdmin?.username || 'admin'
+                })
+            });
+            
+            if (!coeffRes.ok) {
+                const err = await coeffRes.json();
+                showError('Код создан, но ошибка при сохранении коэффициентов: ' + (err.error || ''));
+                hideLoading();
+                return;
+            }
+        }
+        
+        closeModal();
+        await loadExactCodes();
+        if (typeof refreshAnalytics === 'function') refreshAnalytics();
+        showSuccess(`Код добавлен, сохранено ${coefficients.length} коэффициентов`);
+    } catch (error) {
+        console.error('Ошибка:', error);
+        showError('Ошибка при добавлении кода: ' + error.message);
+    } finally {
+        hideLoading();
+    }
 }
 
 function validateCodeInput(code) {
@@ -717,77 +976,260 @@ async function saveExactCode() {
 }
 
 // Обновить openEditExactModal
+// admin.js - ПОЛНАЯ ПЕРЕПИСАННАЯ ФУНКЦИЯ
+
 async function openEditExactModal(id) {
     const code = currentExactCodes.find(c => c.id === id);
-    if (!code) return;
+    if (!code) {
+        showError('Код не найден');
+        return;
+    }
+    
+    // Загружаем коэффициенты для этого кода
+    let coefficients = [];
+    try {
+        const res = await fetch(`/api/codes/exact/${id}/coefficients`);
+        if (res.ok) {
+            const data = await res.json();
+            coefficients = data.coefficients || [];
+        }
+    } catch(e) {
+        // Если не загрузились, пробуем из JSON
+        try {
+            if (code.coefficients_json) {
+                coefficients = JSON.parse(code.coefficients_json);
+            }
+        } catch(e2) {
+            if (code.coefficient_value !== null && code.coefficient_value !== undefined) {
+                coefficients = [{
+                    coefficient_value: code.coefficient_value,
+                    coefficient_type: code.coefficient_type || 'increasing',
+                    coefficient_name: 'Основной коэффициент',
+                    description: '',
+                    check_coefficient: code.check_coefficient === 1,
+                    priority: 0
+                }];
+            }
+        }
+    }
+    
+    // Строим HTML для коэффициентов
+    let coeffsHtml = '';
+    if (coefficients.length > 0) {
+        coeffsHtml = coefficients.map((c, idx) => `
+            <div class="edit-coeff-row" data-index="${idx}" style="display:flex; gap:6px; align-items:center; padding:6px; background:#f9fafb; border-radius:6px; margin-bottom:6px; flex-wrap:wrap;">
+                <input type="number" step="0.01" class="edit-coeff-value" value="${c.coefficient_value}" placeholder="Знач." style="width:70px; padding:4px 8px; border:1px solid #e5e7eb; border-radius:6px; font-size:12px;">
+                <select class="edit-coeff-type" style="width:120px; padding:4px 8px; border:1px solid #e5e7eb; border-radius:6px; font-size:12px;">
+                    <option value="increasing" ${c.coefficient_type === 'increasing' ? 'selected' : ''}>⬆ Повышающий</option>
+                    <option value="decreasing" ${c.coefficient_type === 'decreasing' ? 'selected' : ''}>⬇ Понижающий</option>
+                    <option value="custom" ${c.coefficient_type === 'custom' ? 'selected' : ''}>✏️ Пользовательский</option>
+                </select>
+                <input type="text" class="edit-coeff-name" value="${escapeHtml(c.coefficient_name || '')}" placeholder="Название" style="flex:1; min-width:80px; padding:4px 8px; border:1px solid #e5e7eb; border-radius:6px; font-size:12px;">
+                <input type="text" class="edit-coeff-desc" value="${escapeHtml(c.description || '')}" placeholder="Описание" style="flex:1; min-width:100px; padding:4px 8px; border:1px solid #e5e7eb; border-radius:6px; font-size:12px;">
+                <label style="display:flex; align-items:center; gap:4px; font-size:11px; white-space:nowrap;">
+                    <input type="checkbox" class="edit-coeff-check" ${c.check_coefficient ? 'checked' : ''}> Проверять
+                </label>
+                <input type="number" class="edit-coeff-priority" value="${c.priority || 0}" placeholder="Пр." style="width:50px; padding:4px 8px; border:1px solid #e5e7eb; border-radius:6px; font-size:12px;">
+                <button onclick="removeEditCoeffRow(this)" class="text-red-600" style="background:none; border:none; cursor:pointer; font-size:14px; padding:0 4px;">
+                    <i class="fas fa-times"></i>
+                </button>
+            </div>
+        `).join('');
+    } else {
+        coeffsHtml = '<p class="text-center text-gray-500 py-2" style="font-size:13px;">Нет коэффициентов</p>';
+    }
     
     const modalBody = document.getElementById('modalBody');
-    if (!modalBody) return;
-    
     modalBody.innerHTML = `
         <input type="hidden" id="editExactId" value="${code.id}">
+        
         <div class="form-group">
-            <label>Код</label>
-            <input type="text" id="editExactCode" value="${escapeHtml(code.code)}" class="font-mono">
+            <label>Код *</label>
+            <input type="text" id="editExactCode" value="${escapeHtml(code.code)}" class="font-mono" style="width:100%; padding:10px; border:1px solid #e5e7eb; border-radius:10px;">
         </div>
+        
         <div class="form-group">
             <label>Описание</label>
-            <textarea id="editExactDesc" rows="3">${escapeHtml(code.description || '')}</textarea>
+            <textarea id="editExactDesc" rows="2" style="width:100%; padding:10px; border:1px solid #e5e7eb; border-radius:10px;">${escapeHtml(code.description || '')}</textarea>
         </div>
+        
         <div class="form-group">
             <label>Статус</label>
-            <select id="editExactStatus">
+            <select id="editExactStatus" style="width:100%; padding:10px; border:1px solid #e5e7eb; border-radius:10px;">
                 <option value="Доступен" ${code.status === 'Доступен' ? 'selected' : ''}>✅ Доступен</option>
                 <option value="Обратите внимание" ${code.status === 'Обратите внимание' ? 'selected' : ''}>⚠️ Обратите внимание</option>
                 <option value="Нельзя применять" ${code.status === 'Нельзя применять' ? 'selected' : ''}>❌ Нельзя применять</option>
             </select>
         </div>
+        
         <div class="form-group">
-            <label class="flex items-center">
+            <label style="display:flex; align-items:center; gap:8px; cursor:pointer;">
                 <input type="checkbox" id="editExactRestoration" ${code.is_restoration ? 'checked' : ''}> Реставрационный код
             </label>
         </div>
+        
+        <!-- ===== КОЭФФИЦИЕНТЫ ===== -->
         <div class="form-group">
-            <label class="flex items-center">
-                <input type="checkbox" id="editExactHasCoefficient" ${code.has_coefficient ? 'checked' : ''}> Имеет коэффициент
+            <label style="display:flex; justify-content:space-between; align-items:center;">
+                <span><i class="fas fa-cog"></i> Коэффициенты (${coefficients.length})</span>
+                <button onclick="addEditCoeffRow()" class="btn-primary btn-sm" style="padding:4px 12px; font-size:12px;">
+                    <i class="fas fa-plus"></i> Добавить
+                </button>
             </label>
-        </div>
-        <div id="editCoefficientContainer" class="${code.has_coefficient ? '' : 'hidden'}">
-            <div class="form-group">
-                <label>Числовое значение коэффициента</label>
-                <input type="number" id="editExactCoefficientValue" step="0.01" value="${code.coefficient_value || ''}">
+            <div id="editCoefficientsContainer" style="max-height:200px; overflow-y:auto; border:1px solid #e5e7eb; border-radius:8px; padding:10px; margin-top:6px;">
+                ${coeffsHtml}
             </div>
-            <div class="form-group">
-                <label>Тип коэффициента</label>
-                <select id="editExactCoefficientType">
-                    <option value="increasing" ${code.coefficient_type === 'increasing' ? 'selected' : ''}>Повышающий</option>
-                    <option value="decreasing" ${code.coefficient_type === 'decreasing' ? 'selected' : ''}>Понижающий</option>
-                </select>
-            </div>
+            <p style="font-size:11px; color:#6b7280; margin-top:4px;">
+                <i class="fas fa-info-circle"></i> Добавьте несколько коэффициентов для проверки в смете
+            </p>
         </div>
-        <div class="form-group">
-            <label class="flex items-center">
-                <input type="checkbox" id="editExactCheckCoefficient" ${code.check_coefficient ? 'checked' : ''}> 
-                <span><i class="fas fa-check-double"></i> Проверять коэффициент при анализе</span>
-            </label>
-            <p class="text-xs text-gray-500 mt-1 ml-6">Если включено, система будет проверять соответствие коэффициента в смете</p>
-        </div>
+        
         <div style="display: flex; justify-content: flex-end; gap: 12px; margin-top: 20px;">
-            <button onclick="closeModal()" class="btn-outline">Отмена</button>
-            <button onclick="updateExactCode()" class="btn-primary">Обновить</button>
+            <button onclick="closeModal()" class="btn-outline" style="padding:8px 16px; background:transparent; border:1px solid #e5e7eb; border-radius:10px; cursor:pointer;">Отмена</button>
+            <button onclick="updateExactCodeWithCoeffs()" class="btn-primary" style="padding:8px 16px; background:linear-gradient(135deg, #8b5cf6, #7c3aed); border:none; border-radius:10px; color:white; cursor:pointer;">
+                <i class="fas fa-save"></i> Сохранить
+            </button>
         </div>
     `;
     
-    // Обработчик для показа/скрытия блока коэффициента
-    const coeffCheckbox = document.getElementById('editExactHasCoefficient');
-    const coeffContainer = document.getElementById('editCoefficientContainer');
-    if (coeffCheckbox && coeffContainer) {
-        coeffCheckbox.addEventListener('change', function() {
-            coeffContainer.classList.toggle('hidden', !this.checked);
-        });
+    openModal('Редактирование точного кода');
+}
+
+// Вспомогательные функции для редактирования коэффициентов
+function addEditCoeffRow() {
+    const container = document.getElementById('editCoefficientsContainer');
+    if (!container) return;
+    
+    // Убираем сообщение "Нет коэффициентов"
+    const emptyMsg = container.querySelector('.text-center.text-gray-500');
+    if (emptyMsg) emptyMsg.remove();
+    
+    const row = document.createElement('div');
+    row.className = 'edit-coeff-row';
+    row.style.cssText = 'display:flex; gap:6px; align-items:center; padding:6px; background:#f9fafb; border-radius:6px; margin-bottom:6px; flex-wrap:wrap;';
+    row.innerHTML = `
+        <input type="number" step="0.01" class="edit-coeff-value" placeholder="Знач." style="width:70px; padding:4px 8px; border:1px solid #e5e7eb; border-radius:6px; font-size:12px;">
+        <select class="edit-coeff-type" style="width:120px; padding:4px 8px; border:1px solid #e5e7eb; border-radius:6px; font-size:12px;">
+            <option value="increasing">⬆ Повышающий</option>
+            <option value="decreasing">⬇ Понижающий</option>
+            <option value="custom">✏️ Пользовательский</option>
+        </select>
+        <input type="text" class="edit-coeff-name" placeholder="Название" style="flex:1; min-width:80px; padding:4px 8px; border:1px solid #e5e7eb; border-radius:6px; font-size:12px;">
+        <input type="text" class="edit-coeff-desc" placeholder="Описание" style="flex:1; min-width:100px; padding:4px 8px; border:1px solid #e5e7eb; border-radius:6px; font-size:12px;">
+        <label style="display:flex; align-items:center; gap:4px; font-size:11px; white-space:nowrap;">
+            <input type="checkbox" class="edit-coeff-check" checked> Проверять
+        </label>
+        <input type="number" class="edit-coeff-priority" value="0" placeholder="Пр." style="width:50px; padding:4px 8px; border:1px solid #e5e7eb; border-radius:6px; font-size:12px;">
+        <button onclick="removeEditCoeffRow(this)" class="text-red-600" style="background:none; border:none; cursor:pointer; font-size:14px; padding:0 4px;">
+            <i class="fas fa-times"></i>
+        </button>
+    `;
+    container.appendChild(row);
+}
+
+function removeEditCoeffRow(button) {
+    const row = button.closest('.edit-coeff-row');
+    const container = document.getElementById('editCoefficientsContainer');
+    if (container.children.length <= 1) {
+        row.innerHTML = '';
+        row.style.padding = '8px';
+        row.innerHTML = '<p class="text-center text-gray-500 py-2" style="font-size:13px;">Нет коэффициентов</p>';
+        return;
+    }
+    row.remove();
+}
+
+async function updateExactCodeWithCoeffs() {
+    const id = document.getElementById('editExactId').value;
+    const code = document.getElementById('editExactCode').value.trim();
+    const description = document.getElementById('editExactDesc').value;
+    const status = document.getElementById('editExactStatus').value;
+    const isRestoration = document.getElementById('editExactRestoration').checked;
+    
+    if (!code) {
+        showError('Введите код');
+        return;
     }
     
-    openModal('Редактирование точного кода');
+    // Собираем коэффициенты
+    const coeffRows = document.querySelectorAll('#editCoefficientsContainer .edit-coeff-row');
+    const coefficients = [];
+    
+    coeffRows.forEach(row => {
+        // Пропускаем строку-заглушку
+        if (row.querySelector('.text-center.text-gray-500')) return;
+        
+        const valueInput = row.querySelector('.edit-coeff-value');
+        const value = parseFloat(valueInput?.value);
+        
+        if (isNaN(value) || value === 0) return;
+        
+        coefficients.push({
+            coefficient_value: value,
+            coefficient_type: row.querySelector('.edit-coeff-type')?.value || 'increasing',
+            coefficient_name: row.querySelector('.edit-coeff-name')?.value || '',
+            description: row.querySelector('.edit-coeff-desc')?.value || '',
+            check_coefficient: row.querySelector('.edit-coeff-check')?.checked || false,
+            priority: parseInt(row.querySelector('.edit-coeff-priority')?.value) || 0
+        });
+    });
+    
+    try {
+        showLoading();
+        
+        // 1. Обновляем основные данные кода
+        const updateRes = await fetch(`/api/codes/exact/${id}`, {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                Code: code,
+                Description: description,
+                Status: status,
+                IsRestoration: isRestoration,
+                HasCoefficient: coefficients.length > 0,
+                CoefficientValue: coefficients.length > 0 ? coefficients[0].coefficient_value : null,
+                CoefficientType: coefficients.length > 0 ? coefficients[0].coefficient_type : 'none',
+                CheckCoefficient: coefficients.some(c => c.check_coefficient) ? 1 : 0,
+                adminName: currentAdmin?.username || 'admin'
+            })
+        });
+        
+        if (!updateRes.ok) {
+            const err = await updateRes.json();
+            showError(err.error || 'Ошибка обновления кода');
+            hideLoading();
+            return;
+        }
+        
+        // 2. Сохраняем коэффициенты
+        if (coefficients.length > 0) {
+            const coeffRes = await fetch(`/api/codes/exact/${id}/coefficients`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    coefficients: coefficients,
+                    adminName: currentAdmin?.username || 'admin'
+                })
+            });
+            
+            if (!coeffRes.ok) {
+                const err = await coeffRes.json();
+                showError('Код обновлён, но ошибка при сохранении коэффициентов: ' + (err.error || ''));
+                hideLoading();
+                return;
+            }
+        }
+        
+        closeModal();
+        await loadExactCodes();
+        refreshAnalytics();
+        showSuccess(`Код обновлён, сохранено ${coefficients.length} коэффициентов`);
+    } catch (error) {
+        console.error('Ошибка:', error);
+        showError('Ошибка при обновлении кода');
+    } finally {
+        hideLoading();
+    }
 }
 
 async function updateExactCode() {
@@ -1096,23 +1538,206 @@ async function saveParentCode() {
     else { const err = await res.json(); alert(err.error || 'Ошибка'); }
 }
 
+// admin.js - ПОЛНАЯ ПЕРЕПИСАННАЯ ФУНКЦИЯ
+
 async function openEditParentModal(id) {
     const code = currentParentCodes.find(c => c.id === id);
-    if (!code) return;
+    if (!code) {
+        showError('Код не найден');
+        return;
+    }
+    
+    // Загружаем коэффициенты
+    let coefficients = [];
+    try {
+        const res = await fetch(`/api/codes/parent/${id}/coefficients`);
+        if (res.ok) {
+            const data = await res.json();
+            coefficients = data.coefficients || [];
+        }
+    } catch(e) {
+        try {
+            if (code.coefficients_json) {
+                coefficients = JSON.parse(code.coefficients_json);
+            }
+        } catch(e2) {
+            if (code.coefficient_value !== null && code.coefficient_value !== undefined) {
+                coefficients = [{
+                    coefficient_value: code.coefficient_value,
+                    coefficient_type: code.coefficient_type || 'increasing',
+                    coefficient_name: 'Основной коэффициент',
+                    description: '',
+                    check_coefficient: code.check_coefficient === 1,
+                    priority: 0
+                }];
+            }
+        }
+    }
+    
+    // Строим HTML для коэффициентов
+    let coeffsHtml = '';
+    if (coefficients.length > 0) {
+        coeffsHtml = coefficients.map((c, idx) => `
+            <div class="edit-coeff-row" data-index="${idx}" style="display:flex; gap:6px; align-items:center; padding:6px; background:#f9fafb; border-radius:6px; margin-bottom:6px; flex-wrap:wrap;">
+                <input type="number" step="0.01" class="edit-coeff-value" value="${c.coefficient_value}" placeholder="Знач." style="width:70px; padding:4px 8px; border:1px solid #e5e7eb; border-radius:6px; font-size:12px;">
+                <select class="edit-coeff-type" style="width:120px; padding:4px 8px; border:1px solid #e5e7eb; border-radius:6px; font-size:12px;">
+                    <option value="increasing" ${c.coefficient_type === 'increasing' ? 'selected' : ''}>⬆ Повышающий</option>
+                    <option value="decreasing" ${c.coefficient_type === 'decreasing' ? 'selected' : ''}>⬇ Понижающий</option>
+                    <option value="custom" ${c.coefficient_type === 'custom' ? 'selected' : ''}>✏️ Пользовательский</option>
+                </select>
+                <input type="text" class="edit-coeff-name" value="${escapeHtml(c.coefficient_name || '')}" placeholder="Название" style="flex:1; min-width:80px; padding:4px 8px; border:1px solid #e5e7eb; border-radius:6px; font-size:12px;">
+                <input type="text" class="edit-coeff-desc" value="${escapeHtml(c.description || '')}" placeholder="Описание" style="flex:1; min-width:100px; padding:4px 8px; border:1px solid #e5e7eb; border-radius:6px; font-size:12px;">
+                <label style="display:flex; align-items:center; gap:4px; font-size:11px; white-space:nowrap;">
+                    <input type="checkbox" class="edit-coeff-check" ${c.check_coefficient ? 'checked' : ''}> Проверять
+                </label>
+                <input type="number" class="edit-coeff-priority" value="${c.priority || 0}" placeholder="Пр." style="width:50px; padding:4px 8px; border:1px solid #e5e7eb; border-radius:6px; font-size:12px;">
+                <button onclick="removeEditCoeffRow(this)" class="text-red-600" style="background:none; border:none; cursor:pointer; font-size:14px; padding:0 4px;">
+                    <i class="fas fa-times"></i>
+                </button>
+            </div>
+        `).join('');
+    } else {
+        coeffsHtml = '<p class="text-center text-gray-500 py-2" style="font-size:13px;">Нет коэффициентов</p>';
+    }
+    
     const modalBody = document.getElementById('modalBody');
     modalBody.innerHTML = `
         <input type="hidden" id="editParentId" value="${code.id}">
-        <div class="form-group"><input type="text" id="editParentCode" value="${escapeHtml(code.code)}" class="font-mono"></div>
-        <div class="form-group"><textarea id="editParentDesc" rows="3">${escapeHtml(code.description || '')}</textarea></div>
-        <div class="form-group"><select id="editParentStatus"><option value="Доступен" ${code.status === 'Доступен' ? 'selected' : ''}>Доступен</option><option value="Обратите внимание" ${code.status === 'Обратите внимание' ? 'selected' : ''}>Обратите внимание</option><option value="Нельзя применять" ${code.status === 'Нельзя применять' ? 'selected' : ''}>Нельзя применять</option></select></div>
-        <div class="form-group"><label class="flex items-center"><input type="checkbox" id="editParentHasCoefficient" ${code.has_coefficient ? 'checked' : ''}> Имеет коэффициент</label></div>
-        <div id="editParentCoefficientContainer" class="${code.has_coefficient ? '' : 'hidden'}"><div class="form-group"><input type="number" id="editParentCoefficientValue" step="0.01" value="${code.coefficient_value || ''}"></div><div class="form-group"><select id="editParentCoefficientType"><option value="increasing" ${code.coefficient_type === 'increasing' ? 'selected' : ''}>Повышающий</option><option value="decreasing" ${code.coefficient_type === 'decreasing' ? 'selected' : ''}>Понижающий</option></select></div></div>
-        <div style="display: flex; justify-content: flex-end; gap: 12px; margin-top: 20px;"><button onclick="closeModal()" class="btn-outline">Отмена</button><button onclick="updateParentCode()" class="btn-primary">Обновить</button></div>
+        
+        <div class="form-group">
+            <label>Код *</label>
+            <input type="text" id="editParentCode" value="${escapeHtml(code.code)}" class="font-mono" style="width:100%; padding:10px; border:1px solid #e5e7eb; border-radius:10px;">
+        </div>
+        
+        <div class="form-group">
+            <label>Описание</label>
+            <textarea id="editParentDesc" rows="2" style="width:100%; padding:10px; border:1px solid #e5e7eb; border-radius:10px;">${escapeHtml(code.description || '')}</textarea>
+        </div>
+        
+        <div class="form-group">
+            <label>Статус</label>
+            <select id="editParentStatus" style="width:100%; padding:10px; border:1px solid #e5e7eb; border-radius:10px;">
+                <option value="Доступен" ${code.status === 'Доступен' ? 'selected' : ''}>✅ Доступен</option>
+                <option value="Обратите внимание" ${code.status === 'Обратите внимание' ? 'selected' : ''}>⚠️ Обратите внимание</option>
+                <option value="Нельзя применять" ${code.status === 'Нельзя применять' ? 'selected' : ''}>❌ Нельзя применять</option>
+            </select>
+        </div>
+        
+        <!-- ===== КОЭФФИЦИЕНТЫ ===== -->
+        <div class="form-group">
+            <label style="display:flex; justify-content:space-between; align-items:center;">
+                <span><i class="fas fa-cog"></i> Коэффициенты (${coefficients.length})</span>
+                <button onclick="addEditCoeffRow()" class="btn-primary btn-sm" style="padding:4px 12px; font-size:12px;">
+                    <i class="fas fa-plus"></i> Добавить
+                </button>
+            </label>
+            <div id="editCoefficientsContainer" style="max-height:200px; overflow-y:auto; border:1px solid #e5e7eb; border-radius:8px; padding:10px; margin-top:6px;">
+                ${coeffsHtml}
+            </div>
+            <p style="font-size:11px; color:#6b7280; margin-top:4px;">
+                <i class="fas fa-info-circle"></i> Добавьте несколько коэффициентов для проверки в смете
+            </p>
+        </div>
+        
+        <div style="display: flex; justify-content: flex-end; gap: 12px; margin-top: 20px;">
+            <button onclick="closeModal()" class="btn-outline" style="padding:8px 16px; background:transparent; border:1px solid #e5e7eb; border-radius:10px; cursor:pointer;">Отмена</button>
+            <button onclick="updateParentCodeWithCoeffs()" class="btn-primary" style="padding:8px 16px; background:linear-gradient(135deg, #8b5cf6, #7c3aed); border:none; border-radius:10px; color:white; cursor:pointer;">
+                <i class="fas fa-save"></i> Сохранить
+            </button>
+        </div>
     `;
-    const coeffCheckbox = document.getElementById('editParentHasCoefficient');
-    const coeffContainer = document.getElementById('editParentCoefficientContainer');
-    coeffCheckbox.addEventListener('change', () => coeffContainer.classList.toggle('hidden', !coeffCheckbox.checked));
+    
     openModal('Редактирование родительского кода');
+}
+
+async function updateParentCodeWithCoeffs() {
+    const id = document.getElementById('editParentId').value;
+    const code = document.getElementById('editParentCode').value.trim();
+    const description = document.getElementById('editParentDesc').value;
+    const status = document.getElementById('editParentStatus').value;
+    
+    if (!code) {
+        showError('Введите код');
+        return;
+    }
+    
+    // Собираем коэффициенты
+    const coeffRows = document.querySelectorAll('#editCoefficientsContainer .edit-coeff-row');
+    const coefficients = [];
+    
+    coeffRows.forEach(row => {
+        if (row.querySelector('.text-center.text-gray-500')) return;
+        
+        const valueInput = row.querySelector('.edit-coeff-value');
+        const value = parseFloat(valueInput?.value);
+        
+        if (isNaN(value) || value === 0) return;
+        
+        coefficients.push({
+            coefficient_value: value,
+            coefficient_type: row.querySelector('.edit-coeff-type')?.value || 'increasing',
+            coefficient_name: row.querySelector('.edit-coeff-name')?.value || '',
+            description: row.querySelector('.edit-coeff-desc')?.value || '',
+            check_coefficient: row.querySelector('.edit-coeff-check')?.checked || false,
+            priority: parseInt(row.querySelector('.edit-coeff-priority')?.value) || 0
+        });
+    });
+    
+    try {
+        showLoading();
+        
+        // 1. Обновляем основные данные
+        const updateRes = await fetch(`/api/codes/parent/${id}`, {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                Code: code,
+                Description: description,
+                Status: status,
+                HasCoefficient: coefficients.length > 0,
+                CoefficientValue: coefficients.length > 0 ? coefficients[0].coefficient_value : null,
+                CoefficientType: coefficients.length > 0 ? coefficients[0].coefficient_type : 'none',
+                CheckCoefficient: coefficients.some(c => c.check_coefficient) ? 1 : 0,
+                adminName: currentAdmin?.username || 'admin'
+            })
+        });
+        
+        if (!updateRes.ok) {
+            const err = await updateRes.json();
+            showError(err.error || 'Ошибка обновления кода');
+            hideLoading();
+            return;
+        }
+        
+        // 2. Сохраняем коэффициенты
+        if (coefficients.length > 0) {
+            const coeffRes = await fetch(`/api/codes/parent/${id}/coefficients`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    coefficients: coefficients,
+                    adminName: currentAdmin?.username || 'admin'
+                })
+            });
+            
+            if (!coeffRes.ok) {
+                const err = await coeffRes.json();
+                showError('Код обновлён, но ошибка при сохранении коэффициентов: ' + (err.error || ''));
+                hideLoading();
+                return;
+            }
+        }
+        
+        closeModal();
+        await loadParentCodes();
+        refreshAnalytics();
+        showSuccess(`Код обновлён, сохранено ${coefficients.length} коэффициентов`);
+    } catch (error) {
+        console.error('Ошибка:', error);
+        showError('Ошибка при обновлении кода');
+    } finally {
+        hideLoading();
+    }
 }
 
 async function updateParentCode() {
@@ -1240,24 +1865,201 @@ async function saveHierarchicalCode() {
     else { const err = await res.json(); alert(err.error || 'Ошибка'); }
 }
 
+// admin.js - ПОЛНАЯ ПЕРЕПИСАННАЯ ФУНКЦИЯ
+
 async function openEditHierarchicalModal(id) {
     const code = currentHierarchicalCodes.find(c => c.id === id);
-    if (!code) return;
+    if (!code) {
+        showError('Код не найден');
+        return;
+    }
+    
     const levelNames = { 1: 'Глава', 2: 'Сборник', 3: 'Отдел', 4: 'Таблица' };
+    
+    // Загружаем коэффициенты
+    let coefficients = [];
+    try {
+        const res = await fetch(`/api/codes/hierarchical/${id}/coefficients`);
+        if (res.ok) {
+            const data = await res.json();
+            coefficients = data.coefficients || [];
+        }
+    } catch(e) {
+        try {
+            if (code.coefficients_json) {
+                coefficients = JSON.parse(code.coefficients_json);
+            }
+        } catch(e2) {
+            if (code.coefficient_value !== null && code.coefficient_value !== undefined) {
+                coefficients = [{
+                    coefficient_value: code.coefficient_value,
+                    coefficient_type: code.coefficient_type || 'increasing',
+                    coefficient_name: 'Основной коэффициент',
+                    description: '',
+                    check_coefficient: code.check_coefficient === 1,
+                    priority: 0
+                }];
+            }
+        }
+    }
+    
+    // Строим HTML для коэффициентов
+    let coeffsHtml = '';
+    if (coefficients.length > 0) {
+        coeffsHtml = coefficients.map((c, idx) => `
+            <div class="edit-coeff-row" data-index="${idx}" style="display:flex; gap:6px; align-items:center; padding:6px; background:#f9fafb; border-radius:6px; margin-bottom:6px; flex-wrap:wrap;">
+                <input type="number" step="0.01" class="edit-coeff-value" value="${c.coefficient_value}" placeholder="Знач." style="width:70px; padding:4px 8px; border:1px solid #e5e7eb; border-radius:6px; font-size:12px;">
+                <select class="edit-coeff-type" style="width:120px; padding:4px 8px; border:1px solid #e5e7eb; border-radius:6px; font-size:12px;">
+                    <option value="increasing" ${c.coefficient_type === 'increasing' ? 'selected' : ''}>⬆ Повышающий</option>
+                    <option value="decreasing" ${c.coefficient_type === 'decreasing' ? 'selected' : ''}>⬇ Понижающий</option>
+                    <option value="custom" ${c.coefficient_type === 'custom' ? 'selected' : ''}>✏️ Пользовательский</option>
+                </select>
+                <input type="text" class="edit-coeff-name" value="${escapeHtml(c.coefficient_name || '')}" placeholder="Название" style="flex:1; min-width:80px; padding:4px 8px; border:1px solid #e5e7eb; border-radius:6px; font-size:12px;">
+                <input type="text" class="edit-coeff-desc" value="${escapeHtml(c.description || '')}" placeholder="Описание" style="flex:1; min-width:100px; padding:4px 8px; border:1px solid #e5e7eb; border-radius:6px; font-size:12px;">
+                <label style="display:flex; align-items:center; gap:4px; font-size:11px; white-space:nowrap;">
+                    <input type="checkbox" class="edit-coeff-check" ${c.check_coefficient ? 'checked' : ''}> Проверять
+                </label>
+                <input type="number" class="edit-coeff-priority" value="${c.priority || 0}" placeholder="Пр." style="width:50px; padding:4px 8px; border:1px solid #e5e7eb; border-radius:6px; font-size:12px;">
+                <button onclick="removeEditCoeffRow(this)" class="text-red-600" style="background:none; border:none; cursor:pointer; font-size:14px; padding:0 4px;">
+                    <i class="fas fa-times"></i>
+                </button>
+            </div>
+        `).join('');
+    } else {
+        coeffsHtml = '<p class="text-center text-gray-500 py-2" style="font-size:13px;">Нет коэффициентов</p>';
+    }
+    
     const modalBody = document.getElementById('modalBody');
     modalBody.innerHTML = `
         <input type="hidden" id="editHierarchicalId" value="${code.id}">
-        <div class="form-group"><input type="text" value="${levelNames[code.level]} (${code.code})" class="bg-gray-100" readonly disabled></div>
-        <div class="form-group"><textarea id="editHierarchicalDesc" rows="3">${escapeHtml(code.description || '')}</textarea></div>
-        <div class="form-group"><select id="editHierarchicalStatus"><option value="Доступен" ${code.status === 'Доступен' ? 'selected' : ''}>Доступен</option><option value="Обратите внимание" ${code.status === 'Обратите внимание' ? 'selected' : ''}>Обратите внимание</option><option value="Нельзя применять" ${code.status === 'Нельзя применять' ? 'selected' : ''}>Нельзя применять</option></select></div>
-        <div class="form-group"><label class="flex items-center"><input type="checkbox" id="editHierarchicalHasCoefficient" ${code.has_coefficient ? 'checked' : ''}> Имеет коэффициент</label></div>
-        <div id="editHierarchicalCoefficientContainer" class="${code.has_coefficient ? '' : 'hidden'}"><div class="form-group"><input type="number" id="editHierarchicalCoefficientValue" step="0.01" value="${code.coefficient_value || ''}"></div><div class="form-group"><select id="editHierarchicalCoefficientType"><option value="increasing" ${code.coefficient_type === 'increasing' ? 'selected' : ''}>Повышающий</option><option value="decreasing" ${code.coefficient_type === 'decreasing' ? 'selected' : ''}>Понижающий</option></select></div></div>
-        <div style="display: flex; justify-content: flex-end; gap: 12px; margin-top: 20px;"><button onclick="closeModal()" class="btn-outline">Отмена</button><button onclick="updateHierarchicalCode()" class="btn-primary">Обновить</button></div>
+        
+        <div class="form-group">
+            <label>Уровень</label>
+            <input type="text" value="${levelNames[code.level] || code.level} (${escapeHtml(code.code)})" class="bg-gray-100" style="width:100%; padding:10px; border:1px solid #e5e7eb; border-radius:10px;" readonly disabled>
+        </div>
+        
+        <div class="form-group">
+            <label>Описание</label>
+            <textarea id="editHierarchicalDesc" rows="2" style="width:100%; padding:10px; border:1px solid #e5e7eb; border-radius:10px;">${escapeHtml(code.description || '')}</textarea>
+        </div>
+        
+        <div class="form-group">
+            <label>Статус</label>
+            <select id="editHierarchicalStatus" style="width:100%; padding:10px; border:1px solid #e5e7eb; border-radius:10px;">
+                <option value="Доступен" ${code.status === 'Доступен' ? 'selected' : ''}>✅ Доступен</option>
+                <option value="Обратите внимание" ${code.status === 'Обратите внимание' ? 'selected' : ''}>⚠️ Обратите внимание</option>
+                <option value="Нельзя применять" ${code.status === 'Нельзя применять' ? 'selected' : ''}>❌ Нельзя применять</option>
+            </select>
+        </div>
+        
+        <!-- ===== КОЭФФИЦИЕНТЫ ===== -->
+        <div class="form-group">
+            <label style="display:flex; justify-content:space-between; align-items:center;">
+                <span><i class="fas fa-cog"></i> Коэффициенты (${coefficients.length})</span>
+                <button onclick="addEditCoeffRow()" class="btn-primary btn-sm" style="padding:4px 12px; font-size:12px;">
+                    <i class="fas fa-plus"></i> Добавить
+                </button>
+            </label>
+            <div id="editCoefficientsContainer" style="max-height:200px; overflow-y:auto; border:1px solid #e5e7eb; border-radius:8px; padding:10px; margin-top:6px;">
+                ${coeffsHtml}
+            </div>
+            <p style="font-size:11px; color:#6b7280; margin-top:4px;">
+                <i class="fas fa-info-circle"></i> Добавьте несколько коэффициентов для проверки в смете
+            </p>
+        </div>
+        
+        <div style="display: flex; justify-content: flex-end; gap: 12px; margin-top: 20px;">
+            <button onclick="closeModal()" class="btn-outline" style="padding:8px 16px; background:transparent; border:1px solid #e5e7eb; border-radius:10px; cursor:pointer;">Отмена</button>
+            <button onclick="updateHierarchicalCodeWithCoeffs()" class="btn-primary" style="padding:8px 16px; background:linear-gradient(135deg, #8b5cf6, #7c3aed); border:none; border-radius:10px; color:white; cursor:pointer;">
+                <i class="fas fa-save"></i> Сохранить
+            </button>
+        </div>
     `;
-    const coeffCheckbox = document.getElementById('editHierarchicalHasCoefficient');
-    const coeffContainer = document.getElementById('editHierarchicalCoefficientContainer');
-    coeffCheckbox.addEventListener('change', () => coeffContainer.classList.toggle('hidden', !coeffCheckbox.checked));
+    
     openModal('Редактирование иерархического кода');
+}
+
+async function updateHierarchicalCodeWithCoeffs() {
+    const id = document.getElementById('editHierarchicalId').value;
+    const description = document.getElementById('editHierarchicalDesc').value;
+    const status = document.getElementById('editHierarchicalStatus').value;
+    
+    // Собираем коэффициенты
+    const coeffRows = document.querySelectorAll('#editCoefficientsContainer .edit-coeff-row');
+    const coefficients = [];
+    
+    coeffRows.forEach(row => {
+        if (row.querySelector('.text-center.text-gray-500')) return;
+        
+        const valueInput = row.querySelector('.edit-coeff-value');
+        const value = parseFloat(valueInput?.value);
+        
+        if (isNaN(value) || value === 0) return;
+        
+        coefficients.push({
+            coefficient_value: value,
+            coefficient_type: row.querySelector('.edit-coeff-type')?.value || 'increasing',
+            coefficient_name: row.querySelector('.edit-coeff-name')?.value || '',
+            description: row.querySelector('.edit-coeff-desc')?.value || '',
+            check_coefficient: row.querySelector('.edit-coeff-check')?.checked || false,
+            priority: parseInt(row.querySelector('.edit-coeff-priority')?.value) || 0
+        });
+    });
+    
+    try {
+        showLoading();
+        
+        // 1. Обновляем основные данные
+        const updateRes = await fetch(`/api/codes/hierarchical/${id}`, {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                Description: description,
+                Status: status,
+                HasCoefficient: coefficients.length > 0,
+                CoefficientValue: coefficients.length > 0 ? coefficients[0].coefficient_value : null,
+                CoefficientType: coefficients.length > 0 ? coefficients[0].coefficient_type : 'none',
+                CheckCoefficient: coefficients.some(c => c.check_coefficient) ? 1 : 0,
+                adminName: currentAdmin?.username || 'admin'
+            })
+        });
+        
+        if (!updateRes.ok) {
+            const err = await updateRes.json();
+            showError(err.error || 'Ошибка обновления кода');
+            hideLoading();
+            return;
+        }
+        
+        // 2. Сохраняем коэффициенты
+        if (coefficients.length > 0) {
+            const coeffRes = await fetch(`/api/codes/hierarchical/${id}/coefficients`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    coefficients: coefficients,
+                    adminName: currentAdmin?.username || 'admin'
+                })
+            });
+            
+            if (!coeffRes.ok) {
+                const err = await coeffRes.json();
+                showError('Код обновлён, но ошибка при сохранении коэффициентов: ' + (err.error || ''));
+                hideLoading();
+                return;
+            }
+        }
+        
+        closeModal();
+        await loadHierarchicalCodes();
+        refreshAnalytics();
+        showSuccess(`Код обновлён, сохранено ${coefficients.length} коэффициентов`);
+    } catch (error) {
+        console.error('Ошибка:', error);
+        showError('Ошибка при обновлении кода');
+    } finally {
+        hideLoading();
+    }
 }
 
 async function updateHierarchicalCode() {
@@ -1473,7 +2275,210 @@ function toggleRelationConditions() {
         container.classList.add('hidden');
     }
 }
+// admin.js - добавить функции
 
+// ==================== КОЭФФИЦИЕНТЫ КОДОВ ====================
+
+let currentCoefficients = [];
+let editingCoeffIndex = -1;
+
+/**
+ * Открыть модалку управления коэффициентами для кода
+ */
+async function openCoefficientsModal(codeId, codeType, codeDisplay) {
+    try {
+        // Загружаем существующие коэффициенты
+        const res = await fetch(`/api/codes/${codeType}/${codeId}/coefficients`);
+        const data = await res.json();
+        currentCoefficients = data.coefficients || [];
+        
+        const typeLabels = {
+            'exact': 'Точный код',
+            'hierarchical': 'Иерархический код',
+            'parent': 'Родительский код'
+        };
+        
+        const modalBody = document.getElementById('modalBody');
+        modalBody.innerHTML = `
+            <div class="form-group">
+                <p><strong>Код:</strong> <code>${escapeHtml(codeDisplay)}</code></p>
+                <p><strong>Тип:</strong> ${typeLabels[codeType] || codeType}</p>
+            </div>
+            
+            <div class="form-group">
+                <label style="display:flex; justify-content:space-between; align-items:center;">
+                    <span><i class="fas fa-list"></i> Коэффициенты (${currentCoefficients.length})</span>
+                    <button onclick="addCoefficientRow()" class="btn-primary btn-sm" style="padding:4px 12px; font-size:12px;">
+                        <i class="fas fa-plus"></i> Добавить
+                    </button>
+                </label>
+                <div id="coefficientsContainer" style="max-height:300px; overflow-y:auto; border:1px solid #e5e7eb; border-radius:10px; padding:12px;">
+                    ${currentCoefficients.length === 0 ? '<p class="text-center text-gray-500 py-4">Нет коэффициентов</p>' : ''}
+                    ${currentCoefficients.map((coeff, idx) => `
+                        <div class="coefficient-row" data-index="${idx}" style="display:flex; gap:8px; align-items:center; padding:8px; background:#f9fafb; border-radius:8px; margin-bottom:8px;">
+                            <input type="number" step="0.01" class="coeff-value" value="${coeff.coefficient_value}" placeholder="Значение" style="width:80px; padding:6px; border:1px solid #e5e7eb; border-radius:6px;">
+                            <select class="coeff-type" style="width:130px; padding:6px; border:1px solid #e5e7eb; border-radius:6px;">
+                                <option value="increasing" ${coeff.coefficient_type === 'increasing' ? 'selected' : ''}>⬆ Повышающий</option>
+                                <option value="decreasing" ${coeff.coefficient_type === 'decreasing' ? 'selected' : ''}>⬇ Понижающий</option>
+                                <option value="custom" ${coeff.coefficient_type === 'custom' ? 'selected' : ''}>✏️ Пользовательский</option>
+                            </select>
+                            <input type="text" class="coeff-name" value="${escapeHtml(coeff.coefficient_name || '')}" placeholder="Название" style="flex:1; min-width:100px; padding:6px; border:1px solid #e5e7eb; border-radius:6px;">
+                            <input type="text" class="coeff-desc" value="${escapeHtml(coeff.description || '')}" placeholder="Описание" style="flex:1; min-width:120px; padding:6px; border:1px solid #e5e7eb; border-radius:6px;">
+                            <label style="display:flex; align-items:center; gap:4px; font-size:12px; white-space:nowrap;">
+                                <input type="checkbox" class="coeff-check" ${coeff.check_coefficient ? 'checked' : ''}> Проверять
+                            </label>
+                            <input type="number" class="coeff-priority" value="${coeff.priority || 0}" placeholder="Приор." style="width:60px; padding:6px; border:1px solid #e5e7eb; border-radius:6px;">
+                            <button onclick="removeCoefficientRow(this)" class="text-red-600" style="background:none; border:none; cursor:pointer; font-size:16px;">
+                                <i class="fas fa-times"></i>
+                            </button>
+                        </div>
+                    `).join('')}
+                </div>
+            </div>
+            
+            <input type="hidden" id="coeffCodeId" value="${codeId}">
+            <input type="hidden" id="coeffCodeType" value="${codeType}">
+            
+            <div style="display: flex; justify-content: flex-end; gap: 12px; margin-top: 20px;">
+                <button onclick="closeModal()" class="btn-outline">Отмена</button>
+                <button onclick="saveAllCoefficients()" class="btn-primary">
+                    <i class="fas fa-save"></i> Сохранить все
+                </button>
+            </div>
+        `;
+        
+        openModal(`Управление коэффициентами: ${codeDisplay}`);
+    } catch (error) {
+        console.error(error);
+        showError('Ошибка загрузки коэффициентов');
+    }
+}
+
+/**
+ * Добавить пустую строку коэффициента
+ */
+function addCoefficientRow() {
+    const container = document.getElementById('coefficientsContainer');
+    if (!container) return;
+    
+    // Убираем сообщение "Нет коэффициентов"
+    const emptyMsg = container.querySelector('.text-center.text-gray-500');
+    if (emptyMsg) emptyMsg.remove();
+    
+    const row = document.createElement('div');
+    row.className = 'coefficient-row';
+    row.style.cssText = 'display:flex; gap:8px; align-items:center; padding:8px; background:#f9fafb; border-radius:8px; margin-bottom:8px;';
+    row.innerHTML = `
+        <input type="number" step="0.01" class="coeff-value" placeholder="Значение" style="width:80px; padding:6px; border:1px solid #e5e7eb; border-radius:6px;">
+        <select class="coeff-type" style="width:130px; padding:6px; border:1px solid #e5e7eb; border-radius:6px;">
+            <option value="increasing">⬆ Повышающий</option>
+            <option value="decreasing">⬇ Понижающий</option>
+            <option value="custom">✏️ Пользовательский</option>
+        </select>
+        <input type="text" class="coeff-name" placeholder="Название" style="flex:1; min-width:100px; padding:6px; border:1px solid #e5e7eb; border-radius:6px;">
+        <input type="text" class="coeff-desc" placeholder="Описание" style="flex:1; min-width:120px; padding:6px; border:1px solid #e5e7eb; border-radius:6px;">
+        <label style="display:flex; align-items:center; gap:4px; font-size:12px; white-space:nowrap;">
+            <input type="checkbox" class="coeff-check" checked> Проверять
+        </label>
+        <input type="number" class="coeff-priority" value="0" placeholder="Приор." style="width:60px; padding:6px; border:1px solid #e5e7eb; border-radius:6px;">
+        <button onclick="removeCoefficientRow(this)" class="text-red-600" style="background:none; border:none; cursor:pointer; font-size:16px;">
+            <i class="fas fa-times"></i>
+        </button>
+    `;
+    container.appendChild(row);
+}
+
+/**
+ * Удалить строку коэффициента
+ */
+function removeCoefficientRow(button) {
+    const row = button.closest('.coefficient-row');
+    const container = document.getElementById('coefficientsContainer');
+    if (container.children.length <= 1) {
+        // Если это последняя строка, показываем сообщение
+        row.innerHTML = '';
+        row.style.padding = '8px';
+        row.innerHTML = '<p class="text-center text-gray-500 py-4">Нет коэффициентов</p>';
+        return;
+    }
+    row.remove();
+}
+
+/**
+ * Сохранить все коэффициенты
+ */
+async function saveAllCoefficients() {
+    const codeId = document.getElementById('coeffCodeId').value;
+    const codeType = document.getElementById('coeffCodeType').value;
+    const rows = document.querySelectorAll('.coefficient-row');
+    
+    const coefficients = [];
+    let hasError = false;
+    
+    rows.forEach(row => {
+        // Пропускаем пустые строки-заглушки
+        if (row.querySelector('.text-center.text-gray-500')) return;
+        
+        const valueInput = row.querySelector('.coeff-value');
+        const value = parseFloat(valueInput?.value);
+        
+        if (isNaN(value) || value === 0) {
+            hasError = true;
+            if (valueInput) valueInput.style.borderColor = '#ef4444';
+            return;
+        }
+        if (valueInput) valueInput.style.borderColor = '#e5e7eb';
+        
+        coefficients.push({
+            coefficient_value: value,
+            coefficient_type: row.querySelector('.coeff-type')?.value || 'increasing',
+            coefficient_name: row.querySelector('.coeff-name')?.value || '',
+            description: row.querySelector('.coeff-desc')?.value || '',
+            check_coefficient: row.querySelector('.coeff-check')?.checked || false,
+            priority: parseInt(row.querySelector('.coeff-priority')?.value) || 0
+        });
+    });
+    
+    if (hasError) {
+        showError('Пожалуйста, заполните все значения коэффициентов');
+        return;
+    }
+    
+    if (coefficients.length === 0) {
+        showError('Добавьте хотя бы один коэффициент');
+        return;
+    }
+    
+    try {
+        showLoading();
+        const res = await fetch(`/api/codes/${codeType}/${codeId}/coefficients`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ 
+                coefficients,
+                adminName: currentAdmin?.username
+            })
+        });
+        
+        const data = await res.json();
+        
+        if (res.ok) {
+            closeModal();
+            showSuccess(`Сохранено ${data.saved || coefficients.length} коэффициентов`);
+            // Обновляем таблицу, чтобы показать новые коэффициенты
+            await loadExactCodes();
+            await loadHierarchicalCodes();
+            await loadParentCodes();
+        } else {
+            showError(data.error || 'Ошибка сохранения');
+        }
+    } catch (error) {
+        console.error(error);
+        showError('Ошибка при сохранении коэффициентов');
+    } finally {
+        hideLoading();
+    }
+}
 async function saveExtendedRelation() {
     const sourceCode = document.getElementById('relationSourceCodeExtended').value.trim();
     const targetCode = document.getElementById('relationTargetCodeExtended').value.trim();
@@ -2671,6 +3676,7 @@ function switchTab(tab) {
         templates: '📋 Шаблоны',
         validator: '✅ Валидатор',
         analytics: '📈 Аналитика',
+        triggers: '🔔 Триггерные коды',
         managerDashboard: '📊 Дашборд руководителя',
         projects: '📁 Проекты',
         users: '👥 Пользователи'
@@ -2711,6 +3717,9 @@ function switchTab(tab) {
         case 'users':
             loadUsers();
             break;
+             case 'triggers':
+            loadTriggers();
+            break;
         case 'projects':
             loadProjects();
             break;
@@ -2720,9 +3729,468 @@ function switchTab(tab) {
         case 'managerDashboard':
             loadManagerDashboard();
             break;
+            
         case 'dashboard':
             updateDashboard();
             break;
+    }
+}
+let currentTriggers = [];
+
+/**
+ * Загрузка триггеров
+ */
+async function loadTriggers() {
+    try {
+        const res = await fetch('/api/triggers');
+        const data = await res.json();
+        
+        if (data.success) {
+            currentTriggers = data.data;
+            renderTriggersTable(currentTriggers);
+        } else {
+            showError(data.error || 'Ошибка загрузки триггеров');
+        }
+    } catch (err) {
+        console.error('[triggers] loadTriggers error:', err);
+        showError('Ошибка загрузки триггеров');
+    }
+}
+
+/**
+ * Отрисовка таблицы триггеров
+ */
+function renderTriggersTable(triggers) {
+    const tbody = document.getElementById('triggersTableBody');
+    if (!tbody) return;
+    
+    if (!triggers || triggers.length === 0) {
+        tbody.innerHTML = '<tr><td colspan="6" class="text-center py-8 text-gray-500">Нет триггерных кодов</td></tr>';
+        return;
+    }
+    
+    tbody.innerHTML = triggers.map(trigger => {
+        const modeLabels = {
+            'block': '🚫 Блокировка',
+            'require': '✅ Требование'
+        };
+        const modeColors = {
+            'block': '#fee2e2',
+            'require': '#dcfce7'
+        };
+        const modeTextColors = {
+            'block': '#991b1b',
+            'require': '#166534'
+        };
+        
+        const targetsList = (trigger.targets || []).map(t => 
+            `<code class="text-xs">${escapeHtml(t.target_code)}</code>`
+        ).join(' ');
+        
+        return `
+            <tr>
+                <td class="font-mono">${trigger.id}</td>
+                <td class="font-mono font-medium">${escapeHtml(trigger.trigger_code)}</td>
+                <td>
+                    <span class="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-medium" 
+                          style="background:${modeColors[trigger.mode] || '#f3f4f6'}; color:${modeTextColors[trigger.mode] || '#374151'}">
+                        ${modeLabels[trigger.mode] || trigger.mode}
+                    </span>
+                </td>
+                <td>
+                    <div class="flex flex-wrap gap-1 max-w-xs">
+                        ${targetsList || '<span class="text-gray-400 text-xs">Нет целей</span>'}
+                    </div>
+                </td>
+                <td>
+                    <span class="status-badge" style="background:${trigger.is_active ? '#dcfce7' : '#f3f4f6'}; color:${trigger.is_active ? '#166534' : '#4b5563'}">
+                        ${trigger.is_active ? '✅ Активен' : '⏸️ Отключён'}
+                    </span>
+                </td>
+                <td class="text-center">
+                    <button onclick="openEditTriggerModal(${trigger.id})" class="text-indigo-600" title="Редактировать">
+                        <i class="fas fa-edit"></i>
+                    </button>
+                    <button onclick="toggleTrigger(${trigger.id})" class="text-${trigger.is_active ? 'yellow' : 'green'}-600 ml-2" title="${trigger.is_active ? 'Отключить' : 'Включить'}">
+                        <i class="fas fa-${trigger.is_active ? 'pause' : 'play'}"></i>
+                    </button>
+                    <button onclick="deleteTrigger(${trigger.id})" class="text-red-600 ml-2" title="Удалить">
+                        <i class="fas fa-trash"></i>
+                    </button>
+                </td>
+            </tr>
+        `;
+    }).join('');
+}
+
+/**
+ * Открыть модалку создания триггера
+ */
+function openAddTriggerModal() {
+    const modalBody = document.getElementById('modalBody');
+    modalBody.innerHTML = `
+        <div class="form-group">
+            <label>Триггерный код *</label>
+            <input type="text" id="newTriggerCode" class="font-mono" placeholder="Например: 1.21-1303-33-6/1">
+            <p class="text-xs text-gray-500 mt-1">Код, который будет триггером при обнаружении в смете</p>
+        </div>
+        <div class="form-group">
+            <label>Режим *</label>
+            <select id="newTriggerMode">
+                <option value="block">🚫 Блокировка — запрещает использование целевых кодов</option>
+                <option value="require">✅ Требование — требует наличия целевых кодов</option>
+            </select>
+        </div>
+        <div class="form-group">
+            <label>Целевые коды</label>
+            <div id="triggerTargetsContainer">
+                <div class="target-row" style="display:flex; gap:8px; margin-bottom:8px;">
+                    <input type="text" class="target-code-input font-mono flex-grow" placeholder="Код">
+                    <button type="button" class="btn-outline" onclick="removeTargetRow(this)" style="padding:4px 8px;">
+                        <i class="fas fa-times"></i>
+                    </button>
+                </div>
+            </div>
+            <button type="button" onclick="addTargetRow()" class="btn-outline btn-sm mt-1">
+                <i class="fas fa-plus"></i> Добавить код
+            </button>
+            <p class="text-xs text-gray-500 mt-2">
+                <i class="fas fa-info-circle"></i> 
+                Для режима <strong>Блокировка</strong> — эти коды будут запрещены вместе с триггером.<br>
+                Для режима <strong>Требование</strong> — эти коды должны присутствовать вместе с триггером.
+            </p>
+        </div>
+        <div class="form-group">
+            <label>Описание</label>
+            <textarea id="newTriggerDescription" rows="2" placeholder="Описание работы триггера"></textarea>
+        </div>
+        <div class="form-group">
+            <label style="display:flex; align-items:center; gap:8px; cursor:pointer;">
+                <input type="checkbox" id="newTriggerActive" checked> Активен
+            </label>
+        </div>
+        <div style="display: flex; justify-content: flex-end; gap: 12px; margin-top: 20px;">
+            <button onclick="closeModal()" class="btn-outline">Отмена</button>
+            <button onclick="saveTrigger()" class="btn-primary"><i class="fas fa-save"></i> Создать триггер</button>
+        </div>
+    `;
+    openModal('🔔 Создание триггерного кода');
+}
+
+/**
+ * Добавить строку целевого кода
+ */
+function addTargetRow(code = '') {
+    const container = document.getElementById('triggerTargetsContainer');
+    const row = document.createElement('div');
+    row.className = 'target-row';
+    row.style.cssText = 'display:flex; gap:8px; margin-bottom:8px;';
+    row.innerHTML = `
+        <input type="text" class="target-code-input font-mono flex-grow" placeholder="Код" value="${escapeHtml(code)}">
+        <button type="button" class="btn-outline" onclick="removeTargetRow(this)" style="padding:4px 8px;">
+            <i class="fas fa-times"></i>
+        </button>
+    `;
+    container.appendChild(row);
+}
+
+/**
+ * Удалить строку целевого кода
+ */
+function removeTargetRow(button) {
+    const row = button.closest('.target-row');
+    const container = document.getElementById('triggerTargetsContainer');
+    if (container.children.length > 1) {
+        row.remove();
+    }
+}
+
+/**
+ * Сохранить триггер
+ */
+async function saveTrigger() {
+    const triggerCode = document.getElementById('newTriggerCode').value.trim();
+    const mode = document.getElementById('newTriggerMode').value;
+    const description = document.getElementById('newTriggerDescription').value;
+    const isActive = document.getElementById('newTriggerActive').checked;
+    
+    if (!triggerCode) {
+        showError('Введите код триггера');
+        return;
+    }
+    
+    // Собираем целевые коды
+    const targetInputs = document.querySelectorAll('.target-code-input');
+    const targets = [];
+    targetInputs.forEach(input => {
+        const code = input.value.trim();
+        if (code) {
+            targets.push({ code });
+        }
+    });
+    
+    try {
+        const res = await fetch('/api/triggers', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                triggerCode,
+                mode,
+                description,
+                targets,
+                isActive,
+                createdBy: currentAdmin?.username || 'admin'
+            })
+        });
+        
+        const data = await res.json();
+        
+        if (data.success) {
+            closeModal();
+            loadTriggers();
+            showSuccess('Триггер создан');
+        } else {
+            showError(data.error || 'Ошибка создания триггера');
+        }
+    } catch (err) {
+        console.error('[triggers] saveTrigger error:', err);
+        showError('Ошибка создания триггера');
+    }
+}
+
+/**
+ * Открыть модалку редактирования триггера
+ */
+async function openEditTriggerModal(id) {
+    try {
+        const res = await fetch(`/api/triggers/${id}`);
+        const data = await res.json();
+        
+        if (!data.success) {
+            showError(data.error || 'Ошибка загрузки триггера');
+            return;
+        }
+        
+        const trigger = data.data;
+        
+        const modalBody = document.getElementById('modalBody');
+        modalBody.innerHTML = `
+            <input type="hidden" id="editTriggerId" value="${trigger.id}">
+            <div class="form-group">
+                <label>Триггерный код *</label>
+                <input type="text" id="editTriggerCode" class="font-mono" value="${escapeHtml(trigger.trigger_code)}">
+            </div>
+            <div class="form-group">
+                <label>Режим *</label>
+                <select id="editTriggerMode">
+                    <option value="block" ${trigger.mode === 'block' ? 'selected' : ''}>🚫 Блокировка</option>
+                    <option value="require" ${trigger.mode === 'require' ? 'selected' : ''}>✅ Требование</option>
+                </select>
+            </div>
+            <div class="form-group">
+                <label>Целевые коды</label>
+                <div id="editTargetsContainer">
+                    ${(trigger.targets || []).map(t => `
+                        <div class="target-row" style="display:flex; gap:8px; margin-bottom:8px;">
+                            <input type="text" class="target-code-input font-mono flex-grow" value="${escapeHtml(t.target_code)}" placeholder="Код">
+                            <input type="hidden" class="target-id-input" value="${t.id}">
+                            <button type="button" class="btn-outline" onclick="removeEditTargetRow(this)" style="padding:4px 8px;">
+                                <i class="fas fa-times"></i>
+                            </button>
+                        </div>
+                    `).join('')}
+                    ${(trigger.targets || []).length === 0 ? `
+                        <div class="target-row" style="display:flex; gap:8px; margin-bottom:8px;">
+                            <input type="text" class="target-code-input font-mono flex-grow" placeholder="Код">
+                            <button type="button" class="btn-outline" onclick="removeEditTargetRow(this)" style="padding:4px 8px;">
+                                <i class="fas fa-times"></i>
+                            </button>
+                        </div>
+                    ` : ''}
+                </div>
+                <button type="button" onclick="addEditTargetRow()" class="btn-outline btn-sm mt-1">
+                    <i class="fas fa-plus"></i> Добавить код
+                </button>
+            </div>
+            <div class="form-group">
+                <label>Описание</label>
+                <textarea id="editTriggerDescription" rows="2">${escapeHtml(trigger.description || '')}</textarea>
+            </div>
+            <div class="form-group">
+                <label style="display:flex; align-items:center; gap:8px; cursor:pointer;">
+                    <input type="checkbox" id="editTriggerActive" ${trigger.is_active ? 'checked' : ''}> Активен
+                </label>
+            </div>
+            <div style="display: flex; justify-content: flex-end; gap: 12px; margin-top: 20px;">
+                <button onclick="closeModal()" class="btn-outline">Отмена</button>
+                <button onclick="updateTrigger()" class="btn-primary"><i class="fas fa-save"></i> Сохранить</button>
+            </div>
+        `;
+        openModal(`🔔 Редактирование триггера: ${trigger.trigger_code}`);
+    } catch (err) {
+        console.error('[triggers] openEditTriggerModal error:', err);
+        showError('Ошибка загрузки триггера');
+    }
+}
+
+/**
+ * Добавить строку целевого кода в редактировании
+ */
+function addEditTargetRow() {
+    const container = document.getElementById('editTargetsContainer');
+    const row = document.createElement('div');
+    row.className = 'target-row';
+    row.style.cssText = 'display:flex; gap:8px; margin-bottom:8px;';
+    row.innerHTML = `
+        <input type="text" class="target-code-input font-mono flex-grow" placeholder="Код">
+        <input type="hidden" class="target-id-input" value="">
+        <button type="button" class="btn-outline" onclick="removeEditTargetRow(this)" style="padding:4px 8px;">
+            <i class="fas fa-times"></i>
+        </button>
+    `;
+    container.appendChild(row);
+}
+
+/**
+ * Удалить строку целевого кода в редактировании
+ */
+function removeEditTargetRow(button) {
+    const row = button.closest('.target-row');
+    const container = document.getElementById('editTargetsContainer');
+    if (container.children.length > 1) {
+        row.remove();
+    }
+}
+
+/**
+ * Обновить триггер
+ */
+async function updateTrigger() {
+    const id = document.getElementById('editTriggerId').value;
+    const triggerCode = document.getElementById('editTriggerCode').value.trim();
+    const mode = document.getElementById('editTriggerMode').value;
+    const description = document.getElementById('editTriggerDescription').value;
+    const isActive = document.getElementById('editTriggerActive').checked;
+    
+    if (!triggerCode) {
+        showError('Введите код триггера');
+        return;
+    }
+    
+    // Собираем целевые коды
+    const rows = document.querySelectorAll('#editTargetsContainer .target-row');
+    const targets = [];
+    const targetIds = [];
+    
+    rows.forEach(row => {
+        const codeInput = row.querySelector('.target-code-input');
+        const idInput = row.querySelector('.target-id-input');
+        const code = codeInput.value.trim();
+        if (code) {
+            targets.push({ code });
+            if (idInput && idInput.value) {
+                targetIds.push(parseInt(idInput.value));
+            }
+        }
+    });
+    
+    try {
+        // Обновляем триггер
+        const res = await fetch(`/api/triggers/${id}`, {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                triggerCode,
+                mode,
+                description,
+                isActive,
+                createdBy: currentAdmin?.username || 'admin'
+            })
+        });
+        
+        const data = await res.json();
+        if (!data.success) {
+            showError(data.error || 'Ошибка обновления триггера');
+            return;
+        }
+        
+        // Управление целевыми кодами - простая стратегия: удаляем все старые и добавляем новые
+        // Для простоты используем текущую логику через API
+        // Получаем текущие цели
+        const triggerRes = await fetch(`/api/triggers/${id}`);
+        const triggerData = await triggerRes.json();
+        
+        if (triggerData.success && triggerData.data.targets) {
+            // Удаляем все старые цели
+            for (const target of triggerData.data.targets) {
+                await fetch(`/api/triggers/targets/${target.id}`, { method: 'DELETE' });
+            }
+        }
+        
+        // Добавляем новые цели
+        for (const target of targets) {
+            await fetch(`/api/triggers/${id}/targets`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    code: target.code,
+                    targetType: 'blocked',
+                    description: ''
+                })
+            });
+        }
+        
+        closeModal();
+        loadTriggers();
+        showSuccess('Триггер обновлён');
+    } catch (err) {
+        console.error('[triggers] updateTrigger error:', err);
+        showError('Ошибка обновления триггера');
+    }
+}
+
+/**
+ * Включить/выключить триггер
+ */
+async function toggleTrigger(id) {
+    try {
+        const res = await fetch(`/api/triggers/${id}/toggle`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' }
+        });
+        
+        const data = await res.json();
+        if (data.success) {
+            loadTriggers();
+            showSuccess(data.message);
+        } else {
+            showError(data.error || 'Ошибка изменения статуса');
+        }
+    } catch (err) {
+        console.error('[triggers] toggleTrigger error:', err);
+        showError('Ошибка изменения статуса');
+    }
+}
+
+/**
+ * Удалить триггер
+ */
+async function deleteTrigger(id) {
+    if (!confirm('Удалить этот триггер?')) return;
+    
+    try {
+        const res = await fetch(`/api/triggers/${id}`, { method: 'DELETE' });
+        const data = await res.json();
+        
+        if (data.success) {
+            loadTriggers();
+            showSuccess('Триггер удалён');
+        } else {
+            showError(data.error || 'Ошибка удаления триггера');
+        }
+    } catch (err) {
+        console.error('[triggers] deleteTrigger error:', err);
+        showError('Ошибка удаления триггера');
     }
 }
 

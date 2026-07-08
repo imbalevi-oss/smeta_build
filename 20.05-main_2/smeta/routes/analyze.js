@@ -43,7 +43,16 @@ function getOriginalDisplayName(filename) {
     name = name.replace(/^\d+-/, '');
     return name;
 }
-
+// ==================== НОРМАЛИЗАЦИЯ КОДА ====================
+function normalizeCode(code) {
+    if (!code) return '';
+    return String(code)
+        .trim()
+        .replace(/\s+/g, '')
+        .replace(/[‑–—]/g, '-')
+        .replace(/[\\/]/g, '/')
+        .toLowerCase();
+}
 // ==================== МИДЛВАРЫ ====================
 function getUserId(req) {
     const userId = req.headers['x-user-id'];
@@ -588,10 +597,10 @@ router.post('/analyze-estimates-multiple', requireAuth, upload.array('files', 15
 
                     const found = await codesDb.findHierarchicalMatch(extractedCode, sessionCodeCache);
                     if (found) foundCount++;
-
-                    const analysis = evaluateCoefficientAnalysis({
-                        actualCoefficient: actualCoefficient,
-                        expectedCoefficient: found?.coefficient_value,
+const coefficients = found?.coefficients || [];
+const analysis = evaluateCoefficientAnalysis({
+    actualCoefficient: actualCoefficient,
+    expectedCoefficients: coefficients,
                         isRestoration: (found?.matchType === 'restoration'),
                         found: !!found,
                         baseStatus: found?.status || 'Доступен',
@@ -638,7 +647,83 @@ router.post('/analyze-estimates-multiple', requireAuth, upload.array('files', 15
                         positionName: name
                     });
                 }
+                // ================================================================
+                // ========== ПРОВЕРКА ТРИГГЕРОВ (ВЫСШИЙ ПРИОРИТЕТ) ==========
+                // ================================================================
 
+                // Собираем все коды для проверки триггеров
+                const codesForTriggerCheck = analyzedPositions.map(p => ({
+                    extractedCode: p.extractedCode,
+                    code: p.code,
+                    positionNumber: p.positionNumber,
+                    rowNumber: p.rowNumber,
+                    actualCoefficient: p.actualCoefficient
+                }));
+
+                const triggerResults = await codesDb.checkTriggerInSession(codesForTriggerCheck);
+
+                console.log('🔔 Триггеры найдены:', triggerResults.triggersFound?.length || 0);
+                console.log('🚫 Заблокировано:', triggerResults.blocked?.length || 0);
+                console.log('📌 Требуется:', triggerResults.required?.length || 0);
+
+                // Применяем результаты триггеров к позициям (ВЫСШИЙ ПРИОРИТЕТ!)
+                for (const pos of analyzedPositions) {
+                    const codeToCheck = pos.extractedCode || pos.code;
+                    
+                    // ========== 1. ПРОВЕРКА НА БЛОКИРОВКУ ==========
+                    const blocked = triggerResults.blocked.find(b => 
+                        normalizeCode(b.code) === normalizeCode(codeToCheck)
+                    );
+                    
+                    if (blocked) {
+                        // Триггер блокирует код → "Нельзя применять" (переопределяет всё!)
+                        pos.status = 'Нельзя применять';
+                        pos.statusCategory = 'notallowed';
+                        pos.isTriggerBlocked = true;
+                        pos.triggerInfo = {
+                            code: blocked.code,
+                            triggerCode: blocked.triggerCode,
+                            description: blocked.description || 'Запрещён триггерным правилом'
+                        };
+                        
+                        // Сохраняем описание коэффициента, если было
+                        const coeffDesc = pos.description || '';
+                        const triggerDesc = `🚫 ${blocked.description || 'Запрещён вместе с ' + blocked.triggerCode}`;
+                        pos.description = coeffDesc ? `${triggerDesc}\n${coeffDesc}` : triggerDesc;
+                        
+                        console.log(`  🚫 Заблокирован: ${pos.extractedCode} (триггер: ${blocked.triggerCode})`);
+                        continue;
+                    }
+                    
+                    // ========== 2. ПРОВЕРКА НА ТРЕБОВАНИЕ ==========
+                    const required = triggerResults.required.find(r => 
+                        normalizeCode(r.code) === normalizeCode(codeToCheck)
+                    );
+                    
+                    if (required) {
+                        // Если статус ещё не "Нельзя применять", добавляем предупреждение
+                        if (pos.status !== 'Нельзя применять') {
+                            pos.status = 'Обратите внимание';
+                            pos.statusCategory = 'warning';
+                            pos.isTriggerRequired = true;
+                            pos.triggerInfo = {
+                                code: required.code,
+                                triggerCode: required.triggerCode,
+                                description: required.description || 'Требуется добавить по триггеру'
+                            };
+                            
+                            const coeffDesc = pos.description || '';
+                            const triggerDesc = `📌 ${required.description || 'Требуется добавить вместе с ' + required.triggerCode}`;
+                            pos.description = coeffDesc ? `${triggerDesc}\n${coeffDesc}` : triggerDesc;
+                            
+                            console.log(`  📌 Требуется добавить: ${required.code} (триггер: ${required.triggerCode})`);
+                        }
+                    }
+                }
+
+                // ================================================================
+                // ========== ДАЛЬШЕ ИДЁТ ВАШ СУЩЕСТВУЮЩИЙ КОД ==========
+                // ================================================================
                 function hasEquivalentInDocument(data) {
                     for (let i = 0; i < data.length; i++) {
                         const row = data[i];

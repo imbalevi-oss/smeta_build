@@ -53,6 +53,11 @@
                             <i class="fas fa-chalkboard-user"></i>
                             <span>Executive Dashboard</span>
                         </a>
+                        <!-- В секции sidebar-nav, добавить пункт: -->
+<a href="#" onclick="switchTab('triggers')" class="nav-item" data-tab="triggers">
+    <i class="fas fa-bell"></i>
+    <span>Триггеры</span>
+</a>
                         <a href="#" onclick="switchTab('hierarchicalCodes')" class="nav-item" data-tab="hierarchicalCodes">
                             <i class="fas fa-sitemap"></i>
                             <span>Иерархические коды</span>
@@ -307,22 +312,7 @@
         </div>
     </div>
 </div>
-                                <div class="card-search">
-                                    <input type="text" id="searchExactInput" placeholder="Поиск по коду или описанию..." class="search-input">
-                                    <i class="fas fa-search search-icon"></i>
-                                </div>
-                            </div>
-                            <div class="table-responsive">
-                                <table class="data-table">
-                                    <thead>
-                                        <tr><th>ID</th><th>Код</th><th>Описание</th><th>Статус</th><th>Точный</th><th>Коэф.</th><th>Значение</th><th>Действия</th></tr>
-                                    </thead>
-                                    <tbody id="exactTableBody"><tr><td colspan="8" class="text-center py-8 text-gray-500">Загрузка...</td></tr>
-                                </tbody>
-                                </table>
-                            </div>
-                        </div>
-                    </div>
+                               
 
                     <!-- ==================== HIERARCHICAL CODES TAB ==================== -->
                     <div id="hierarchicalCodesTab" class="tab-content hidden">
@@ -544,7 +534,39 @@
                             </div>
                         </div>
                     </div>
-
+<!-- ==================== TRIGGERS TAB ==================== -->
+<div id="triggersTab" class="tab-content hidden">
+    <div class="content-card">
+        <div class="card-header">
+            <h3><i class="fas fa-bell"></i> Триггерные коды</h3>
+            <div class="card-actions">
+                <button onclick="openAddTriggerModal()" class="btn-primary">
+                    <i class="fas fa-plus"></i> Создать триггер
+                </button>
+                <button onclick="loadTriggers()" class="btn-outline">
+                    <i class="fas fa-sync-alt"></i> Обновить
+                </button>
+            </div>
+        </div>
+        <div class="table-responsive">
+            <table class="data-table">
+                <thead>
+                    <tr>
+                        <th>ID</th>
+                        <th>Триггерный код</th>
+                        <th>Режим</th>
+                        <th>Целевые коды</th>
+                        <th>Статус</th>
+                        <th>Действия</th>
+                    </tr>
+                </thead>
+                <tbody id="triggersTableBody">
+                    <tr><td colspan="6" class="text-center py-8 text-gray-500">Загрузка...</td></tr>
+                </tbody>
+            </table>
+        </div>
+    </div>
+</div>
                     <!-- ==================== USERS TAB ==================== -->
                     <div id="usersTab" class="tab-content hidden">
                         <div class="content-card">

@@ -60,6 +60,8 @@ function getCodeLevel(code) {
 
 // ==================== ИНИЦИАЛИЗАЦИЯ БАЗЫ ДАННЫХ ====================
 async function initDatabase() {
+    // ========== СОЗДАНИЕ ОСНОВНЫХ ТАБЛИЦ ==========
+    
     await createTableIfNotExists('codes', `
         CREATE TABLE codes (
             id INT IDENTITY(1,1) PRIMARY KEY,
@@ -136,41 +138,14 @@ async function initDatabase() {
         )
     `);
 
-    await createTableIfNotExists('code_relation_groups', `
-        CREATE TABLE code_relation_groups (
-            id INT IDENTITY(1,1) PRIMARY KEY,
-            group_name NVARCHAR(255),
-            source_code NVARCHAR(255) NOT NULL,
-            relation_type NVARCHAR(30) DEFAULT 'must_be_together',
-            extended_type INT DEFAULT 1,
-            conditions NVARCHAR(MAX),
-            description NVARCHAR(MAX),
-            created_at DATETIME2 DEFAULT DATEADD(hour, 3, GETUTCDATE())
-        )
-    `);
-
-    await createTableIfNotExists('code_relation_targets', `
-        CREATE TABLE code_relation_targets (
-            id INT IDENTITY(1,1) PRIMARY KEY,
-            group_id INT NOT NULL,
-            target_code NVARCHAR(255) NOT NULL,
-            target_type NVARCHAR(20) DEFAULT 'required',
-            priority INT DEFAULT 0,
-            created_at DATETIME2 DEFAULT DATEADD(hour, 3, GETUTCDATE()),
-            FOREIGN KEY (group_id) REFERENCES code_relation_groups(id) ON DELETE CASCADE
-        )
-    `);
-
-    // Индексы
+    // ========== ИНДЕКСЫ ==========
     try { await run(`CREATE INDEX idx_codes_normalized ON codes (normalized_code)`); } catch(e) {}
     try { await run(`CREATE INDEX idx_hierarchical_level ON hierarchical_codes (level, chapter, collection, section, table_num)`); } catch(e) {}
     try { await run(`CREATE INDEX idx_parent_codes_normalized ON parent_codes (normalized_code)`); } catch(e) {}
     try { await run(`CREATE INDEX idx_code_relations_source ON code_relations (source_code)`); } catch(e) {}
     try { await run(`CREATE INDEX idx_code_relations_type ON code_relations (relation_type, extended_type)`); } catch(e) {}
-    try { await run(`CREATE INDEX idx_relation_groups_source ON code_relation_groups (source_code)`); } catch(e) {}
-    try { await run(`CREATE INDEX idx_relation_targets_group ON code_relation_targets (group_id)`); } catch(e) {}
 
-    // Добавляем недостающие колонки
+    // ========== ДОБАВЛЯЕМ НЕДОСТАЮЩИЕ КОЛОНКИ ==========
     await addColumnIfNotExists('codes', 'coefficient_value', 'FLOAT');
     await addColumnIfNotExists('codes', 'check_coefficient', 'INT DEFAULT 0');
     await addColumnIfNotExists('hierarchical_codes', 'coefficient_value', 'FLOAT');
@@ -179,6 +154,16 @@ async function initDatabase() {
     await addColumnIfNotExists('parent_codes', 'check_coefficient', 'INT DEFAULT 0');
     await addColumnIfNotExists('code_relations', 'extended_type', 'INT DEFAULT 0');
     await addColumnIfNotExists('code_relations', 'conditions', 'NVARCHAR(MAX)');
+
+    // ========== СОЗДАЁМ ТАБЛИЦЫ ТРИГГЕРОВ ==========
+    // Импортируем функцию из db.js
+    const db = require('./db');
+    await db.createTriggerTables();
+    
+    // ========== ЗАГРУЖАЕМ ТРИГГЕРЫ В КЭШ ==========
+    await loadTriggersCache();
+    
+    console.log('✅ База данных кодов инициализирована (включая триггеры)');
 }
 
 // ==================== МАССОВАЯ ВЫГРУЗКА ДЛЯ КЭША ====================
@@ -1126,12 +1111,18 @@ function setGlobalMaps(codesMap, hierarchicalMap, relationsMap, parentMap) {
     globalParentMap = parentMap;
 }
 
+// shareds/codes-db.js - ПОЛНАЯ ПЕРЕПИСАННАЯ ФУНКЦИЯ
+
+// shareds/codes-db.js
+// findHierarchicalMatchWithCache — ПОЛНОСТЬЮ ПЕРЕПИСАНА
+
 async function findHierarchicalMatchWithCache(code, localCache = null) {
     const normalized = normalizeCode(code);
     if (localCache && localCache.has(normalized)) {
         return localCache.get(normalized);
     }
 
+    // Проверка на реставрационные коды
     if (isRestorationCode(normalized)) {
         const result = {
             matchType: 'restoration',
@@ -1141,28 +1132,67 @@ async function findHierarchicalMatchWithCache(code, localCache = null) {
             coefficient_type: 'none',
             coefficient_value: null,
             check_coefficient: 0,
-            matchedLevel: 'restoration'
+            matchedLevel: 'restoration',
+            coefficients: [] // Пустой массив для реставрационных
         };
         if (localCache) localCache.set(normalized, result);
         return result;
     }
 
+    // ================================================================
+    // 1. ПОИСК ТОЧНОГО КОДА
+    // ================================================================
     let exact = globalCodesMap.get(normalized);
     if (exact) {
+        let coefficients = [];
+        
+        // Пытаемся распарсить coefficients_json
+        try {
+            if (exact.coefficients_json) {
+                const parsed = JSON.parse(exact.coefficients_json);
+                if (Array.isArray(parsed) && parsed.length > 0) {
+                    coefficients = parsed.map(c => ({
+                        value: c.value || c.coefficient_value || 0,
+                        type: c.type || c.coefficient_type || 'increasing',
+                        name: c.name || c.coefficient_name || 'Основной коэффициент',
+                        check: c.check !== undefined ? c.check : true,
+                        description: c.description || ''
+                    }));
+                }
+            }
+        } catch (e) {
+            // Если JSON невалидный, пробуем использовать старые поля
+        }
+        
+        // Если coefficients_json пуст, пробуем использовать старые поля
+        if (coefficients.length === 0 && exact.coefficient_value !== null && exact.coefficient_value !== undefined) {
+            coefficients = [{
+                value: exact.coefficient_value,
+                type: exact.coefficient_type || 'increasing',
+                name: 'Основной коэффициент',
+                check: exact.check_coefficient === 1,
+                description: ''
+            }];
+        }
+        
         const result = {
             ...exact,
             matchType: 'exact',
             matchedLevel: 'full',
             description: exact.description || '',
-            has_coefficient: exact.has_coefficient === 1,
-            coefficient_value: exact.coefficient_value,
-            coefficient_type: exact.coefficient_type,
-            check_coefficient: exact.check_coefficient === 1
+            has_coefficient: coefficients.length > 0 || exact.has_coefficient === 1,
+            coefficient_value: coefficients.length > 0 ? coefficients[0].value : exact.coefficient_value,
+            coefficient_type: coefficients.length > 0 ? coefficients[0].type : exact.coefficient_type,
+            check_coefficient: coefficients.some(c => c.check) || exact.check_coefficient === 1,
+            coefficients: coefficients // ВСЕ КОЭФФИЦИЕНТЫ
         };
         if (localCache) localCache.set(normalized, result);
         return result;
     }
 
+    // ================================================================
+    // 2. ПОИСК ПО СВЯЗЯМ
+    // ================================================================
     const relations = globalRelationsMap.get(normalized);
     if (relations && relations.length) {
         for (const rel of relations) {
@@ -1170,6 +1200,32 @@ async function findHierarchicalMatchWithCache(code, localCache = null) {
             
             const targetMatch = globalCodesMap.get(rel.target_code);
             if (targetMatch) {
+                let coefficients = [];
+                try {
+                    if (targetMatch.coefficients_json) {
+                        const parsed = JSON.parse(targetMatch.coefficients_json);
+                        if (Array.isArray(parsed) && parsed.length > 0) {
+                            coefficients = parsed.map(c => ({
+                                value: c.value || c.coefficient_value || 0,
+                                type: c.type || c.coefficient_type || 'increasing',
+                                name: c.name || c.coefficient_name || 'Основной коэффициент',
+                                check: c.check !== undefined ? c.check : true,
+                                description: c.description || ''
+                            }));
+                        }
+                    }
+                } catch (e) {}
+                
+                if (coefficients.length === 0 && targetMatch.coefficient_value !== null && targetMatch.coefficient_value !== undefined) {
+                    coefficients = [{
+                        value: targetMatch.coefficient_value,
+                        type: targetMatch.coefficient_type || 'increasing',
+                        name: 'Основной коэффициент',
+                        check: targetMatch.check_coefficient === 1,
+                        description: ''
+                    }];
+                }
+                
                 let description = '';
                 if (rel.relation_type === 'duplicate') {
                     description = `Дублирующий код. Рекомендуется использовать: ${targetMatch.code}${rel.description ? ' | ' + rel.description : ''}`;
@@ -1182,10 +1238,11 @@ async function findHierarchicalMatchWithCache(code, localCache = null) {
                     matchType: rel.relation_type === 'duplicate' ? 'relation_duplicate' : 'relation_related',
                     matchedLevel: 'relation',
                     description: description,
-                    has_coefficient: targetMatch.has_coefficient === 1,
-                    coefficient_value: targetMatch.coefficient_value,
-                    coefficient_type: targetMatch.coefficient_type,
-                    check_coefficient: targetMatch.check_coefficient === 1
+                    has_coefficient: coefficients.length > 0 || targetMatch.has_coefficient === 1,
+                    coefficient_value: coefficients.length > 0 ? coefficients[0].value : targetMatch.coefficient_value,
+                    coefficient_type: coefficients.length > 0 ? coefficients[0].type : targetMatch.coefficient_type,
+                    check_coefficient: coefficients.some(c => c.check) || targetMatch.check_coefficient === 1,
+                    coefficients: coefficients
                 };
                 if (localCache) localCache.set(normalized, result);
                 return result;
@@ -1193,91 +1250,239 @@ async function findHierarchicalMatchWithCache(code, localCache = null) {
         }
     }
 
+    // ================================================================
+    // 3. ИЕРАРХИЧЕСКИЙ ПОИСК
+    // ================================================================
     const parsed = parseCodeStructure(normalized);
     if (parsed) {
+        // Поиск по таблице (уровень 4)
         if (parsed.table_num) {
             const key = `4|${parsed.chapter}|${parsed.collection}|${parsed.section}|${parsed.table_num}`;
             const tableMatch = globalHierarchicalMap.get(key);
             if (tableMatch) {
+                let coefficients = [];
+                try {
+                    if (tableMatch.coefficients_json) {
+                        const parsed = JSON.parse(tableMatch.coefficients_json);
+                        if (Array.isArray(parsed) && parsed.length > 0) {
+                            coefficients = parsed.map(c => ({
+                                value: c.value || c.coefficient_value || 0,
+                                type: c.type || c.coefficient_type || 'increasing',
+                                name: c.name || c.coefficient_name || 'Основной коэффициент',
+                                check: c.check !== undefined ? c.check : true,
+                                description: c.description || ''
+                            }));
+                        }
+                    }
+                } catch (e) {}
+                
+                if (coefficients.length === 0 && tableMatch.coefficient_value !== null && tableMatch.coefficient_value !== undefined) {
+                    coefficients = [{
+                        value: tableMatch.coefficient_value,
+                        type: tableMatch.coefficient_type || 'increasing',
+                        name: 'Основной коэффициент',
+                        check: tableMatch.check_coefficient === 1,
+                        description: ''
+                    }];
+                }
+                
                 const result = {
                     ...tableMatch,
                     matchType: 'table',
                     matchedLevel: 'table',
                     description: tableMatch.description || '',
-                    has_coefficient: tableMatch.has_coefficient === 1,
-                    coefficient_value: tableMatch.coefficient_value,
-                    coefficient_type: tableMatch.coefficient_type,
-                    check_coefficient: tableMatch.check_coefficient === 1
+                    has_coefficient: coefficients.length > 0 || tableMatch.has_coefficient === 1,
+                    coefficient_value: coefficients.length > 0 ? coefficients[0].value : tableMatch.coefficient_value,
+                    coefficient_type: coefficients.length > 0 ? coefficients[0].type : tableMatch.coefficient_type,
+                    check_coefficient: coefficients.some(c => c.check) || tableMatch.check_coefficient === 1,
+                    coefficients: coefficients
                 };
                 if (localCache) localCache.set(normalized, result);
                 return result;
             }
         }
+        
+        // Поиск по отделу (уровень 3)
         if (parsed.section) {
             const key = `3|${parsed.chapter}|${parsed.collection}|${parsed.section}|`;
             const sectionMatch = globalHierarchicalMap.get(key);
             if (sectionMatch) {
+                let coefficients = [];
+                try {
+                    if (sectionMatch.coefficients_json) {
+                        const parsed = JSON.parse(sectionMatch.coefficients_json);
+                        if (Array.isArray(parsed) && parsed.length > 0) {
+                            coefficients = parsed.map(c => ({
+                                value: c.value || c.coefficient_value || 0,
+                                type: c.type || c.coefficient_type || 'increasing',
+                                name: c.name || c.coefficient_name || 'Основной коэффициент',
+                                check: c.check !== undefined ? c.check : true,
+                                description: c.description || ''
+                            }));
+                        }
+                    }
+                } catch (e) {}
+                
+                if (coefficients.length === 0 && sectionMatch.coefficient_value !== null && sectionMatch.coefficient_value !== undefined) {
+                    coefficients = [{
+                        value: sectionMatch.coefficient_value,
+                        type: sectionMatch.coefficient_type || 'increasing',
+                        name: 'Основной коэффициент',
+                        check: sectionMatch.check_coefficient === 1,
+                        description: ''
+                    }];
+                }
+                
                 const result = {
                     ...sectionMatch,
                     matchType: 'section',
                     matchedLevel: 'section',
                     description: sectionMatch.description || '',
-                    has_coefficient: sectionMatch.has_coefficient === 1,
-                    coefficient_value: sectionMatch.coefficient_value,
-                    coefficient_type: sectionMatch.coefficient_type,
-                    check_coefficient: sectionMatch.check_coefficient === 1
+                    has_coefficient: coefficients.length > 0 || sectionMatch.has_coefficient === 1,
+                    coefficient_value: coefficients.length > 0 ? coefficients[0].value : sectionMatch.coefficient_value,
+                    coefficient_type: coefficients.length > 0 ? coefficients[0].type : sectionMatch.coefficient_type,
+                    check_coefficient: coefficients.some(c => c.check) || sectionMatch.check_coefficient === 1,
+                    coefficients: coefficients
                 };
                 if (localCache) localCache.set(normalized, result);
                 return result;
             }
         }
+        
+        // Поиск по сборнику (уровень 2)
         if (parsed.collection) {
             const key = `2|${parsed.chapter}|${parsed.collection}||`;
             const collectionMatch = globalHierarchicalMap.get(key);
             if (collectionMatch) {
+                let coefficients = [];
+                try {
+                    if (collectionMatch.coefficients_json) {
+                        const parsed = JSON.parse(collectionMatch.coefficients_json);
+                        if (Array.isArray(parsed) && parsed.length > 0) {
+                            coefficients = parsed.map(c => ({
+                                value: c.value || c.coefficient_value || 0,
+                                type: c.type || c.coefficient_type || 'increasing',
+                                name: c.name || c.coefficient_name || 'Основной коэффициент',
+                                check: c.check !== undefined ? c.check : true,
+                                description: c.description || ''
+                            }));
+                        }
+                    }
+                } catch (e) {}
+                
+                if (coefficients.length === 0 && collectionMatch.coefficient_value !== null && collectionMatch.coefficient_value !== undefined) {
+                    coefficients = [{
+                        value: collectionMatch.coefficient_value,
+                        type: collectionMatch.coefficient_type || 'increasing',
+                        name: 'Основной коэффициент',
+                        check: collectionMatch.check_coefficient === 1,
+                        description: ''
+                    }];
+                }
+                
                 const result = {
                     ...collectionMatch,
                     matchType: 'collection',
                     matchedLevel: 'collection',
                     description: collectionMatch.description || '',
-                    has_coefficient: collectionMatch.has_coefficient === 1,
-                    coefficient_value: collectionMatch.coefficient_value,
-                    coefficient_type: collectionMatch.coefficient_type,
-                    check_coefficient: collectionMatch.check_coefficient === 1
+                    has_coefficient: coefficients.length > 0 || collectionMatch.has_coefficient === 1,
+                    coefficient_value: coefficients.length > 0 ? coefficients[0].value : collectionMatch.coefficient_value,
+                    coefficient_type: coefficients.length > 0 ? coefficients[0].type : collectionMatch.coefficient_type,
+                    check_coefficient: coefficients.some(c => c.check) || collectionMatch.check_coefficient === 1,
+                    coefficients: coefficients
                 };
                 if (localCache) localCache.set(normalized, result);
                 return result;
             }
         }
+        
+        // Поиск по главе (уровень 1)
         const key = `1|${parsed.chapter}|||`;
         const chapterMatch = globalHierarchicalMap.get(key);
         if (chapterMatch) {
+            let coefficients = [];
+            try {
+                if (chapterMatch.coefficients_json) {
+                    const parsed = JSON.parse(chapterMatch.coefficients_json);
+                    if (Array.isArray(parsed) && parsed.length > 0) {
+                        coefficients = parsed.map(c => ({
+                            value: c.value || c.coefficient_value || 0,
+                            type: c.type || c.coefficient_type || 'increasing',
+                            name: c.name || c.coefficient_name || 'Основной коэффициент',
+                            check: c.check !== undefined ? c.check : true,
+                            description: c.description || ''
+                        }));
+                    }
+                }
+            } catch (e) {}
+            
+            if (coefficients.length === 0 && chapterMatch.coefficient_value !== null && chapterMatch.coefficient_value !== undefined) {
+                coefficients = [{
+                    value: chapterMatch.coefficient_value,
+                    type: chapterMatch.coefficient_type || 'increasing',
+                    name: 'Основной коэффициент',
+                    check: chapterMatch.check_coefficient === 1,
+                    description: ''
+                }];
+            }
+            
             const result = {
                 ...chapterMatch,
                 matchType: 'chapter',
                 matchedLevel: 'chapter',
                 description: chapterMatch.description || '',
-                has_coefficient: chapterMatch.has_coefficient === 1,
-                coefficient_value: chapterMatch.coefficient_value,
-                coefficient_type: chapterMatch.coefficient_type,
-                check_coefficient: chapterMatch.check_coefficient === 1
+                has_coefficient: coefficients.length > 0 || chapterMatch.has_coefficient === 1,
+                coefficient_value: coefficients.length > 0 ? coefficients[0].value : chapterMatch.coefficient_value,
+                coefficient_type: coefficients.length > 0 ? coefficients[0].type : chapterMatch.coefficient_type,
+                check_coefficient: coefficients.some(c => c.check) || chapterMatch.check_coefficient === 1,
+                coefficients: coefficients
             };
             if (localCache) localCache.set(normalized, result);
             return result;
         }
     }
 
+    // ================================================================
+    // 4. ПОИСК ПО РОДИТЕЛЬСКИМ КОДАМ
+    // ================================================================
     const parentMatch = globalParentMap.get(normalized);
     if (parentMatch) {
+        let coefficients = [];
+        try {
+            if (parentMatch.coefficients_json) {
+                const parsed = JSON.parse(parentMatch.coefficients_json);
+                if (Array.isArray(parsed) && parsed.length > 0) {
+                    coefficients = parsed.map(c => ({
+                        value: c.value || c.coefficient_value || 0,
+                        type: c.type || c.coefficient_type || 'increasing',
+                        name: c.name || c.coefficient_name || 'Основной коэффициент',
+                        check: c.check !== undefined ? c.check : true,
+                        description: c.description || ''
+                    }));
+                }
+            }
+        } catch (e) {}
+        
+        if (coefficients.length === 0 && parentMatch.coefficient_value !== null && parentMatch.coefficient_value !== undefined) {
+            coefficients = [{
+                value: parentMatch.coefficient_value,
+                type: parentMatch.coefficient_type || 'increasing',
+                name: 'Основной коэффициент',
+                check: parentMatch.check_coefficient === 1,
+                description: ''
+            }];
+        }
+        
         const result = {
             ...parentMatch,
             matchType: 'parent',
             matchedLevel: 'parent_collection',
             description: parentMatch.description || '',
-            has_coefficient: parentMatch.has_coefficient === 1,
-            coefficient_value: parentMatch.coefficient_value,
-            coefficient_type: parentMatch.coefficient_type,
-            check_coefficient: parentMatch.check_coefficient === 1
+            has_coefficient: coefficients.length > 0 || parentMatch.has_coefficient === 1,
+            coefficient_value: coefficients.length > 0 ? coefficients[0].value : parentMatch.coefficient_value,
+            coefficient_type: coefficients.length > 0 ? coefficients[0].type : parentMatch.coefficient_type,
+            check_coefficient: coefficients.some(c => c.check) || parentMatch.check_coefficient === 1,
+            coefficients: coefficients
         };
         if (localCache) localCache.set(normalized, result);
         return result;
@@ -1285,7 +1490,6 @@ async function findHierarchicalMatchWithCache(code, localCache = null) {
 
     return null;
 }
-
 async function findHierarchicalMatch(code, localCache = null) {
     return findHierarchicalMatchWithCache(code, localCache);
 }
@@ -1325,6 +1529,337 @@ async function getCodesStats() {
 function isDatabaseExists() {
     return true;
 }
+// shareds/codes-db.js - ДОБАВИТЬ В КОНЕЦ ФАЙЛА
+
+// ================================================================
+// ТРИГГЕРНЫЕ КОДЫ
+// ================================================================
+
+let globalTriggersMap = new Map();
+
+/**
+ * Загрузка всех активных триггеров в кэш
+ */
+async function loadTriggersCache() {
+    try {
+        const triggers = await query(`SELECT * FROM trigger_codes WHERE is_active = 1`);
+        globalTriggersMap.clear();
+        
+        for (const trigger of triggers) {
+            const targets = await query(
+                `SELECT * FROM trigger_code_targets WHERE trigger_id = @p0`,
+                [trigger.id]
+            );
+            globalTriggersMap.set(trigger.trigger_code_normalized, {
+                ...trigger,
+                targets: targets || []
+            });
+        }
+        console.log(`✅ Загружено триггеров: ${globalTriggersMap.size}`);
+        return globalTriggersMap.size;
+    } catch (err) {
+        console.error('Ошибка загрузки триггеров:', err);
+        return 0;
+    }
+}
+
+/**
+ * Получить триггер по коду
+ */
+function getTriggerByCode(code) {
+    if (!code) return null;
+    const normalized = normalizeCode(code);
+    return globalTriggersMap.get(normalized) || null;
+}
+
+/**
+ * Проверить, является ли код триггерным
+ */
+function isTriggerCode(code) {
+    if (!code) return false;
+    const normalized = normalizeCode(code);
+    return globalTriggersMap.has(normalized);
+}
+
+/**
+ * Получить все триггеры (для админки)
+ */
+async function getAllTriggers() {
+    const triggers = await query(`
+        SELECT 
+            tc.*,
+            (SELECT COUNT(*) FROM trigger_code_targets WHERE trigger_id = tc.id) as targets_count
+        FROM trigger_codes tc
+        ORDER BY tc.created_at DESC
+    `);
+    
+    for (const trigger of triggers) {
+        trigger.targets = await query(
+            `SELECT * FROM trigger_code_targets WHERE trigger_id = @p0`,
+            [trigger.id]
+        );
+    }
+    
+    return triggers;
+}
+
+/**
+ * Получить триггер по ID
+ */
+async function getTriggerById(id) {
+    const trigger = await getOne(`SELECT * FROM trigger_codes WHERE id = @p0`, [id]);
+    if (!trigger) return null;
+    
+    trigger.targets = await query(
+        `SELECT * FROM trigger_code_targets WHERE trigger_id = @p0`,
+        [trigger.id]
+    );
+    
+    return trigger;
+}
+
+/**
+ * Создать триггер
+ */
+async function createTrigger(data) {
+    const normalized = normalizeCode(data.triggerCode);
+    
+    // Проверка на существование
+    const exists = await getOne(
+        `SELECT id FROM trigger_codes WHERE trigger_code_normalized = @p0`,
+        [normalized]
+    );
+    if (exists) throw new Error('Триггер с таким кодом уже существует');
+    
+    // Создаём триггер
+    await run(`
+        INSERT INTO trigger_codes (
+            trigger_code, trigger_code_normalized, mode, description, 
+            is_active, created_by, created_at, updated_at
+        ) VALUES (
+            @p0, @p1, @p2, @p3, @p4, @p5,
+            DATEADD(hour, 3, GETUTCDATE()), DATEADD(hour, 3, GETUTCDATE())
+        )
+    `, [
+        data.triggerCode.trim(),
+        normalized,
+        data.mode || 'block',
+        data.description || '',
+        data.isActive !== undefined ? (data.isActive ? 1 : 0) : 1,
+        data.createdBy || 'admin'
+    ]);
+    
+    const result = await getOne(`SELECT SCOPE_IDENTITY() as id`);
+    const id = result ? result.id : null;
+    
+    // Добавляем целевые коды
+    if (data.targets && data.targets.length > 0) {
+        for (const target of data.targets) {
+            await addTriggerTarget(id, target);
+        }
+    }
+    
+    // Обновляем кэш
+    await loadTriggersCache();
+    
+    return id;
+}
+
+/**
+ * Обновить триггер
+ */
+async function updateTrigger(id, data) {
+    // Проверяем существование
+    const trigger = await getTriggerById(id);
+    if (!trigger) throw new Error('Триггер не найден');
+    
+    const updates = [];
+    const params = [];
+    
+    if (data.triggerCode !== undefined) {
+        const normalized = normalizeCode(data.triggerCode);
+        updates.push(`trigger_code = @p${params.length}`);
+        params.push(data.triggerCode);
+        updates.push(`trigger_code_normalized = @p${params.length}`);
+        params.push(normalized);
+    }
+    if (data.mode !== undefined) {
+        updates.push(`mode = @p${params.length}`);
+        params.push(data.mode);
+    }
+    if (data.description !== undefined) {
+        updates.push(`description = @p${params.length}`);
+        params.push(data.description);
+    }
+    if (data.isActive !== undefined) {
+        updates.push(`is_active = @p${params.length}`);
+        params.push(data.isActive ? 1 : 0);
+    }
+    if (data.createdBy !== undefined) {
+        updates.push(`created_by = @p${params.length}`);
+        params.push(data.createdBy);
+    }
+    
+    if (updates.length === 0) return false;
+    
+    updates.push(`updated_at = DATEADD(hour, 3, GETUTCDATE())`);
+    params.push(id);
+    
+    await run(
+        `UPDATE trigger_codes SET ${updates.join(', ')} WHERE id = @p${params.length - 1}`,
+        params
+    );
+    
+    // Обновляем кэш
+    await loadTriggersCache();
+    
+    return true;
+}
+
+/**
+ * Удалить триггер
+ */
+async function deleteTrigger(id) {
+    const result = await run(`DELETE FROM trigger_codes WHERE id = @p0`, [id]);
+    await loadTriggersCache();
+    return result.changes > 0;
+}
+
+/**
+ * Добавить целевой код для триггера
+ */
+async function addTriggerTarget(triggerId, data) {
+    const normalized = normalizeCode(data.code);
+    
+    // Проверка на дубликат
+    const exists = await getOne(
+        `SELECT id FROM trigger_code_targets WHERE trigger_id = @p0 AND target_code_normalized = @p1`,
+        [triggerId, normalized]
+    );
+    if (exists) throw new Error('Целевой код уже добавлен');
+    
+    await run(`
+        INSERT INTO trigger_code_targets (
+            trigger_id, target_code, target_code_normalized, target_type, description, created_at
+        ) VALUES (
+            @p0, @p1, @p2, @p3, @p4, DATEADD(hour, 3, GETUTCDATE())
+        )
+    `, [
+        triggerId,
+        data.code.trim(),
+        normalized,
+        data.targetType || 'blocked',
+        data.description || ''
+    ]);
+    
+    const result = await getOne(`SELECT SCOPE_IDENTITY() as id`);
+    await loadTriggersCache();
+    return result ? result.id : null;
+}
+
+/**
+ * Удалить целевой код
+ */
+async function removeTriggerTarget(targetId) {
+    const result = await run(`DELETE FROM trigger_code_targets WHERE id = @p0`, [targetId]);
+    await loadTriggersCache();
+    return result.changes > 0;
+}
+
+/**
+ * Обновить целевой код
+ */
+async function updateTriggerTarget(targetId, data) {
+    const updates = [];
+    const params = [];
+    
+    if (data.targetType !== undefined) {
+        updates.push(`target_type = @p${params.length}`);
+        params.push(data.targetType);
+    }
+    if (data.description !== undefined) {
+        updates.push(`description = @p${params.length}`);
+        params.push(data.description);
+    }
+    if (data.code !== undefined) {
+        const normalized = normalizeCode(data.code);
+        updates.push(`target_code = @p${params.length}`);
+        params.push(data.code);
+        updates.push(`target_code_normalized = @p${params.length}`);
+        params.push(normalized);
+    }
+    
+    if (updates.length === 0) return false;
+    
+    params.push(targetId);
+    await run(
+        `UPDATE trigger_code_targets SET ${updates.join(', ')} WHERE id = @p${params.length - 1}`,
+        params
+    );
+    
+    await loadTriggersCache();
+    return true;
+}
+
+/**
+ * Проверить триггеры в сессии
+ */
+async function checkTriggerInSession(codes) {
+    const results = {
+        blocked: [],
+        required: [],
+        triggersFound: []
+    };
+    
+    if (!codes || codes.length === 0) return results;
+    
+    // Находим все триггерные коды в сессии
+    for (const code of codes) {
+        const extractedCode = code.extractedCode || code.code;
+        if (!extractedCode) continue;
+        
+        const triggerData = getTriggerByCode(extractedCode);
+        if (!triggerData) continue;
+        
+        results.triggersFound.push({
+            code: extractedCode,
+            position: code.positionNumber || code.position,
+            mode: triggerData.mode,
+            description: triggerData.description,
+            triggerId: triggerData.id
+        });
+        
+        // Проверяем каждую цель
+        for (const target of triggerData.targets) {
+            const isTargetPresent = codes.some(c => {
+                const cCode = c.extractedCode || c.code;
+                return normalizeCode(cCode) === target.target_code_normalized;
+            });
+            
+            if (triggerData.mode === 'block' && isTargetPresent) {
+                results.blocked.push({
+                    code: target.target_code,
+                    position: code.positionNumber || code.position,
+                    triggerCode: extractedCode,
+                    triggerId: triggerData.id,
+                    description: target.description || `Запрещён вместе с ${extractedCode}`
+                });
+            } else if (triggerData.mode === 'require' && !isTargetPresent) {
+                results.required.push({
+                    code: target.target_code,
+                    position: code.positionNumber || code.position,
+                    triggerCode: extractedCode,
+                    triggerId: triggerData.id,
+                    description: target.description || `Требуется добавить вместе с ${extractedCode}`
+                });
+            }
+        }
+    }
+    
+    return results;
+}
+
+// Экспорт новых функций
 
 module.exports = {
     initDatabase,
@@ -1367,5 +1902,17 @@ module.exports = {
     getCodesStats,
     normalizeCode,
     isRestorationCode,
-    isDatabaseExists
+    isDatabaseExists,
+      loadTriggersCache,
+    getTriggerByCode,
+    isTriggerCode,
+    getAllTriggers,
+    getTriggerById,
+    createTrigger,
+    updateTrigger,
+    deleteTrigger,
+    addTriggerTarget,
+    removeTriggerTarget,
+    updateTriggerTarget,
+    checkTriggerInSession
 };

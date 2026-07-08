@@ -1216,7 +1216,117 @@ app.get('/api/analytics/user-sessions', async (req, res) => {
         res.status(500).json({ error: 'Ошибка загрузки сессий пользователя' });
     }
 });
+// server.js - добавить новые маршруты
 
+// ==================== API КОЭФФИЦИЕНТОВ КОДОВ ====================
+
+/**
+ * GET /api/codes/:type/:id/coefficients
+ * Получить все коэффициенты для кода
+ */
+app.get('/api/codes/:type/:id/coefficients', async (req, res) => {
+    try {
+        const { type, id } = req.params;
+        const validTypes = ['exact', 'hierarchical', 'parent'];
+        if (!validTypes.includes(type)) {
+            return sendError(res, 'Неверный тип кода', 400);
+        }
+        
+        const codeId = parseInt(id);
+        if (isNaN(codeId)) {
+            return sendError(res, 'Неверный ID', 400);
+        }
+        
+        const coefficients = await logsDb.getCodeCoefficients(codeId, type);
+        res.json({ success: true, coefficients });
+    } catch (err) {
+        console.error('Error fetching coefficients:', err);
+        res.status(500).json({ error: 'Ошибка загрузки коэффициентов' });
+    }
+});
+
+/**
+ * POST /api/codes/:type/:id/coefficients
+ * Сохранить коэффициенты для кода (полная замена)
+ */
+app.post('/api/codes/:type/:id/coefficients', async (req, res) => {
+    try {
+        const { type, id } = req.params;
+        const validTypes = ['exact', 'hierarchical', 'parent'];
+        if (!validTypes.includes(type)) {
+            return sendError(res, 'Неверный тип кода', 400);
+        }
+        
+        const codeId = parseInt(id);
+        if (isNaN(codeId)) {
+            return sendError(res, 'Неверный ID', 400);
+        }
+        
+        const { coefficients } = req.body;
+        if (!coefficients || !Array.isArray(coefficients)) {
+            return sendError(res, 'Ожидается массив коэффициентов', 400);
+        }
+        
+        // Валидация коэффициентов
+        for (const coeff of coefficients) {
+            if (coeff.coefficient_value === undefined || coeff.coefficient_value === null) {
+                return sendError(res, 'У каждого коэффициента должно быть значение', 400);
+            }
+            if (isNaN(parseFloat(coeff.coefficient_value))) {
+                return sendError(res, 'Значение коэффициента должно быть числом', 400);
+            }
+        }
+        
+        const saved = await logsDb.saveCodeCoefficients(codeId, type, coefficients);
+        
+        await logger.logAdminAction(
+            req.body.adminName || 'admin',
+            'update_coefficients',
+            type + '_code',
+            codeId,
+            { coefficients_count: saved },
+            req.headers['x-forwarded-for'] || req.socket.remoteAddress
+        );
+        
+        res.json({ success: true, saved, message: `Сохранено ${saved} коэффициентов` });
+    } catch (err) {
+        console.error('Error saving coefficients:', err);
+        res.status(500).json({ error: 'Ошибка сохранения коэффициентов' });
+    }
+});
+
+/**
+ * DELETE /api/codes/coefficients/:coeffId
+ * Удалить конкретный коэффициент
+ */
+app.delete('/api/codes/coefficients/:coeffId', async (req, res) => {
+    try {
+        const { coeffId } = req.params;
+        const id = parseInt(coeffId);
+        if (isNaN(id)) {
+            return sendError(res, 'Неверный ID', 400);
+        }
+        
+        const success = await logsDb.deleteCodeCoefficient(id);
+        if (!success) {
+            return sendError(res, 'Коэффициент не найден', 404);
+        }
+        
+        await logger.logAdminAction(
+            req.body.adminName || 'admin',
+            'delete_coefficient',
+            'code_coefficient',
+            id,
+            {},
+            req.headers['x-forwarded-for'] || req.socket.remoteAddress
+        );
+        
+        res.json({ success: true, message: 'Коэффициент удалён' });
+    } catch (err) {
+        console.error('Error deleting coefficient:', err);
+        res.status(500).json({ error: 'Ошибка удаления коэффициента' });
+    }
+});
 // ==================== ТОП ПРОБЛЕМНЫХ КОДОВ ====================
 app.get('/api/analytics/problem-codes', async (req, res) => {
     try {
@@ -1688,8 +1798,35 @@ app.delete('/api/codes/relations/:id', async (req, res) => {
         res.status(500).json({ error: 'Ошибка при удалении связи' });
     }
 });
-// ==================== СТАТИКА ====================
+// server.js - добавить после маршрутов для коэффициентов
 
+/**
+ * GET /api/codes/exact/:id/coefficients
+ * GET /api/codes/hierarchical/:id/coefficients
+ * GET /api/codes/parent/:id/coefficients
+ */
+app.get('/api/codes/:type/:id/coefficients', async (req, res) => {
+    try {
+        const { type, id } = req.params;
+        const validTypes = ['exact', 'hierarchical', 'parent'];
+        if (!validTypes.includes(type)) {
+            return sendError(res, 'Неверный тип кода', 400);
+        }
+        
+        const codeId = parseInt(id);
+        if (isNaN(codeId)) {
+            return sendError(res, 'Неверный ID', 400);
+        }
+        
+        const coefficients = await logsDb.getCodeCoefficients(codeId, type);
+        res.json({ success: true, coefficients });
+    } catch (err) {
+        console.error('Error fetching coefficients:', err);
+        res.status(500).json({ error: 'Ошибка загрузки коэффициентов' });
+    }
+});
+// ==================== СТАТИКА ====================
+app.use('/api', require('./routes/triggers'));
 app.get('/', (req, res) => {
     res.sendFile(path.join(__dirname, 'index.html'));
 });
@@ -1705,25 +1842,34 @@ app.use((err, req, res, next) => {
 
 // ==================== ЗАПУСК ====================
 
+// server.js - КОНЕЦ ФАЙЛА, ФУНКЦИЯ ЗАПУСКА
+
+// НАЙДИТЕ ЭТУ ЧАСТЬ (обычно в самом конце server.js):
 (async () => {
     try {
         await codesDb.initDatabase();
         await usersDb.initUsersDatabase();
         await logsDb.initLogsDatabase();
         
+        // ВАЖНО: createTriggerTables() УЖЕ ВЫЗВАН внутри codesDb.initDatabase()
+        // Поэтому здесь НЕ НУЖНО вызывать db.createTriggerTables() повторно
+        
+        // НО загружаем триггеры в кэш (если не загрузились в initDatabase)
+        await codesDb.loadTriggersCache();
+        console.log('✅ Триггеры загружены в кэш');
+        
+        // ЗАПУСКАЕМ СЕРВЕР
         app.listen(PORT, () => {
             console.log('\n' + '='.repeat(60));
             console.log(`🚀 АДМИН-ПАНЕЛЬ запущена на http://localhost:${PORT}`);
             console.log('='.repeat(60));
             console.log('✨ Поддержка иерархических кодов и коэффициентов');
             console.log('🛡️  Включена защита от дубликатов');
-            console.log('📊 API версия 1.0.0');
-            console.log('📈 Аналитика: пользователи, проекты, эффективность');
-            console.log('📁 Управление проектами');
+            console.log('🔔 Триггерные коды загружены');
             console.log('='.repeat(60) + '\n');
         });
     } catch (err) {
-        console.error('❌ Ошибка инициализации баз данных:', err);
+        console.error('❌ Ошибка инициализации:', err);
         process.exit(1);
     }
 })();

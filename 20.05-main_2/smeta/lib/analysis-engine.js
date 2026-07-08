@@ -56,6 +56,12 @@ function setGlobalMaps(codesMap, hierarchicalMap, relationsMap) {
 /**
  * ОСНОВНАЯ ФУНКЦИЯ АНАЛИЗА (УНИВЕРСАЛЬНЫЙ РЕЖИМ)
  */
+// analysis-engine.js - ПОЛНАЯ ПЕРЕПИСАННАЯ ФУНКЦИЯ performAnalysis()
+
+/**
+ * ОСНОВНАЯ ФУНКЦИЯ АНАЛИЗА (УНИВЕРСАЛЬНЫЙ РЕЖИМ)
+ * С ПОДДЕРЖКОЙ ТРИГГЕРНЫХ КОДОВ
+ */
 async function performAnalysis(filePath, originalName, userId, isRevised, projectId = null) {
     const ip = 'local';
     const sessionId = Date.now().toString() + '-' + Math.random().toString(36).substr(2, 8);
@@ -65,76 +71,71 @@ async function performAnalysis(filePath, originalName, userId, isRevised, projec
     const fixedName = fixFilename(originalName);
     
     const moscowTime = new Date().toLocaleString('ru-RU', { timeZone: 'Europe/Moscow' });
-
-    const workbook = xlsx.readFile(filePath);
+    
+    const workbook = XLSX.readFile(filePath);
     const sheet = workbook.Sheets[workbook.SheetNames[0]];
-    const data = xlsx.utils.sheet_to_json(sheet, { header: 1, defval: '' });
-    
+    const data = XLSX.utils.sheet_to_json(sheet, { header: 1, defval: '' });
+
     // ==================== УНИВЕРСАЛЬНОЕ ОПРЕДЕЛЕНИЕ КОЛОНОК ====================
-    // Используем новую функцию detectAllColumns для автоматического определения
-    const detected = detectAllColumns(data);
-    
-    const positionCol = detected.columns.position;
-    const codeCol = detected.columns.code;
-    const coeffCol = detected.columns.coefficient;
-    const amountCol = detected.columns.amount;
-    const startRow = detected.startRow;
-    const headerRows = detected.headerRows;
-    
-    // Количество строк для поиска коэффициента ниже позиции
-    const searchCoefficientLines = PARSER_CONFIG.universal.searchCoefficientLines || 7;
-    
-    // Логируем определённые колонки
-    logSection('ОПРЕДЕЛЁННЫЕ КОЛОНКИ');
-    log(`📌 Позиция: колонка ${positionCol+1} (${String.fromCharCode(65+positionCol)})`);
-    log(`🔑 Шифр: колонка ${codeCol+1} (${String.fromCharCode(65+codeCol)})`);
-    log(`📊 Коэффициент: колонка ${coeffCol+1} (${String.fromCharCode(65+coeffCol)})`);
-    log(`💰 Сумма: колонка ${amountCol+1} (${String.fromCharCode(65+amountCol)})`);
-    log(`▶️ Начало данных: строка ${startRow+1}`);
-    log(`📋 Строк заголовков: ${headerRows.map(r => r+1).join(', ')}`);
-    
-    // Название сметы (улучшенный поиск)
+    const headerRows = findHeaderRows(data);
+    let positionCol, codeCol, coeffCol, amountCol, startRow, searchCoefficientLines;
+
+    // ПРИНУДИТЕЛЬНО: коэффициенты всегда из колонки G (индекс 6)
+    coeffCol = 6;
+
+    if (headerRows.length > 0) {
+        const detectedColumns = detectColumnsFromMultiRowHeader(data, headerRows);
+        const lastHeaderRow = Math.max(...headerRows);
+        
+        positionCol = detectedColumns.position !== -1 ? detectedColumns.position : detectPositionColumn(data, lastHeaderRow + 1);
+        codeCol = detectedColumns.code !== -1 ? detectedColumns.code : detectCodeColumn(data, lastHeaderRow + 1);
+        amountCol = detectAmountColumnUniversal(data, headerRows);
+        startRow = findDataStartRow(data, headerRows);
+    } else {
+        startRow = 27;
+        positionCol = detectPositionColumn(data, startRow);
+        codeCol = detectCodeColumn(data, startRow);
+        amountCol = detectAmountColumnUniversal(data, []);
+    }
+
+    searchCoefficientLines = PARSER_CONFIG.universal.searchCoefficientLines || 7;
+
+    // Название сметы
     let estimateName = '';
-    const nameKeywords = ['смета', 'расчёт', 'расчет', 'локальная смета', 'сметный расчет'];
-    
     for (let i = 0; i < Math.min(30, data.length); i++) {
         if (data[i] && data[i][0]) {
             const cellText = String(data[i][0]).trim();
-            if (cellText.length > 5 && cellText.length < 200) {
-                const lowerText = cellText.toLowerCase();
-                if (nameKeywords.some(kw => lowerText.includes(kw))) {
-                    estimateName = cellText;
-                    break;
-                }
+            if (cellText.length > 5 && cellText.length < 200 && 
+                (cellText.toLowerCase().includes('смета') || cellText.toLowerCase().includes('расчёт'))) {
+                estimateName = cellText;
+                break;
             }
         }
     }
-    
-    // Если не нашли по ключевым словам, берём первую непустую строку
-    if (!estimateName) {
-        for (let i = 0; i < Math.min(20, data.length); i++) {
-            if (data[i] && data[i][0]) {
-                const cellText = String(data[i][0]).trim();
-                if (cellText.length > 5 && cellText.length < 200) {
-                    estimateName = cellText;
-                    break;
-                }
-            }
-        }
+    if (!estimateName && data.length > 14 && data[14] && data[14][0]) {
+        estimateName = String(data[14][0]).trim();
     }
-    
-    // Итоговая сумма (улучшенный поиск)
+
+    // Итоговая сумма
     const totalAmountInfo = extractTotalAmount(data, amountCol);
     const totalAmount = totalAmountInfo.totalAmount || 0;
     const foundRow = totalAmountInfo.foundRow;
-    
-    // Индекс коэффициентов (построение карты для быстрого поиска)
-    const coefficientIndex = buildCoefficientIndex(data, coeffCol);
-    
-    // ==================== СБОР ПОЗИЦИЙ ====================
+
+    // Индекс коэффициентов
+    const coefficientIndex = new Map();
+    for (let i = 0; i < data.length; i++) {
+        const row = data[i];
+        if (!row) continue;
+        const coeffVal = parseNumberWithComma(row[coeffCol]);
+        if (coeffVal !== null && coeffVal !== 0 && coeffVal !== 1) {
+            coefficientIndex.set(i, coeffVal);
+        }
+    }
+
+    // Сбор позиций
     const positionRows = [];
-    const END_PHRASES = ['составил', 'проверил', 'начальник', 'главный инженер', 'руководитель', 'подпись'];
-    
+    const END_PHRASES = ['составил', 'проверил', 'начальник', 'главный инженер', 'руководитель'];
+
     for (let i = startRow; i < data.length; i++) {
         const row = data[i];
         if (!row) continue;
@@ -142,38 +143,23 @@ async function performAnalysis(filePath, originalName, userId, isRevised, projec
         const firstCell = row[0] ? String(row[0]).toLowerCase() : '';
         const fullRowText = row.map(cell => String(cell || '').toLowerCase()).join(' ');
         
-        // Проверка на конец документа
         const isDocumentEnd = END_PHRASES.some(phrase => 
             firstCell.includes(phrase) || fullRowText.includes(phrase)
         );
         
         if (isDocumentEnd) {
-            log(`Достигнут конец документа на строке ${i+1}`);
             break;
         }
         
-        // Пропускаем строки-заголовки
         if (firstCell && isHeaderRow(firstCell)) continue;
         
-        // Проверяем, является ли строка позицией
         const positionValue = row[positionCol];
-        const codeValue = row[codeCol] ? String(row[codeCol]).trim() : '';
-        
-        // Позиция определяется по:
-        // 1. Наличию номера позиции в колонке position
-        // 2. ИЛИ наличию шифра в колонке code (если номер позиции пустой)
-        const hasPosition = positionValue && isPositionNumber(positionValue);
-        const hasCode = codeValue && /^\d+\.\d+/.test(codeValue);
-        
-        if (hasPosition || hasCode) {
+        if (positionValue && isPositionNumber(positionValue)) {
             positionRows.push(i);
-            log(`Найдена позиция в строке ${i+1}: position="${positionValue}", code="${codeValue.substring(0, 20)}..."`);
         }
     }
-    
-    log(`Всего найдено позиций: ${positionRows.length}`);
-    
-    // ==================== АНАЛИЗ КАЖДОЙ ПОЗИЦИИ ====================
+
+    // Результаты анализа
     const results = [];
     const unknownSet = new Set();
     const matchTypeCount = {
@@ -193,9 +179,10 @@ async function performAnalysis(filePath, originalName, userId, isRevised, projec
     };
     
     const sessionCodeCache = new Map();
-    const COEFF_TOLERANCE = 0.01;
     let textLines = 0;
-    let skippedInvalidCodes = 0;
+    let skippedCount = 0;
+    const skippedReasons = [];
+    const skippedReasonGroups = {};
     
     for (let idx = 0; idx < positionRows.length; idx++) {
         const currentRow = positionRows[idx];
@@ -204,61 +191,77 @@ async function performAnalysis(filePath, originalName, userId, isRevised, projec
         
         if (!row) continue;
         
-        const positionNumber = normalizePositionNumber(row[positionCol]);
+        const positionValue = row[positionCol] ? String(row[positionCol]).trim() : '';
+        let positionNumber = '';
+        if (positionValue && isPositionNumber(positionValue)) {
+            positionNumber = positionValue.replace(',', '.');
+        }
         const rowNumber = currentRow + 1;
         
         // Получаем значение из колонки шифра
         const rawCell = row[codeCol];
-        if (rawCell === undefined || rawCell === null) continue;
+        
+        if (!rawCell && rawCell !== 0) continue;
         
         const fullCell = String(rawCell).trim();
-        if (!fullCell || fullCell === '9999990001') {
-            skippedInvalidCodes++;
+        if (!fullCell || fullCell === '9999990001') continue;
+        
+        // ========== ПРОВЕРКА НЕКОРРЕКТНЫХ СТРОК ==========
+        const invalidCheck = checkInvalidCodeString(fullCell);
+        if (invalidCheck.isInvalid) {
+            skippedCount++;
+            skippedReasonGroups[invalidCheck.reason] = (skippedReasonGroups[invalidCheck.reason] || 0) + 1;
+            skippedReasons.push({
+                positionNumber: positionNumber,
+                code: fullCell,
+                reason: invalidCheck.reason,
+                name: row[nameCol] ? String(row[nameCol]).trim() : '—',
+                totalAmount: 0,
+                rowNumber: rowNumber
+            });
             continue;
         }
         
-        // ИЗВЛЕКАЕМ КОД ИЗ СТРОКИ
-        const codeData = extractCodeFromStrings(fullCell);
+        const codeData = extractCodeFromString(fullCell);
         const extractedCode = codeData.code;
-        const codeComment = codeData.comment;
         
-        // Текстовая строка (не удалось извлечь код)
-        if (!extractedCode) {
-            if (isPureText(fullCell)) {
-                textLines++;
-                matchTypeCount.text++;
-                statusCounts.warning++;
-                results.push({
-                    code: fullCell,
-                    extractedCode: null,
-                    status: 'Обратите внимание',
-                    description: '📝 Текстовая строка - цена поставщика, требуется проверка',
-                    found: false,
-                    matchType: 'text',
-                    matchedLevel: 'text',
-                    isRestoration: false,
-                    hasCoefficient: false,
-                    coefficientType: 'none',
-                    expectedCoefficient: null,
-                    actualCoefficient: null,
-                    coefficientMatch: null,
-                    coefficientRequired: false,
-                    coefficientChecked: false,
-                    isText: true,
-                    hasComment: false,
-                    positionNumber: positionNumber,
-                    rowNumber: rowNumber,
-                    fullRow: (row || []).map(cell => cell || '').join('\t'),
-                    category: 'text',
-                    totalAmount: 0,
-                    quantity: 0,
-                    unit: ''
-                });
-            }
+        // Текстовая строка
+        if (!extractedCode || codeData.isTextPosition || isPureText(fullCell)) {
+            textLines++;
+            matchTypeCount.text++;
+            statusCounts.warning++;
+            results.push({
+                code: fullCell,
+                extractedCode: null,
+                status: 'Обратите внимание',
+                description: '📝 Текстовая строка - цена поставщика, требуется проверка',
+                found: false,
+                matchType: 'text',
+                matchedLevel: 'text',
+                isRestoration: false,
+                hasCoefficient: false,
+                coefficientType: 'none',
+                expectedCoefficient: null,
+                actualCoefficient: null,
+                coefficientMatch: null,
+                coefficientRequired: false,
+                coefficientChecked: false,
+                isText: true,
+                hasComment: false,
+                positionNumber: positionNumber,
+                rowNumber: rowNumber,
+                fullRow: (row || []).map(cell => cell || '').join('\t'),
+                category: 'text',
+                coefficientChecks: [],
+                allCoefficientsMatched: false,
+                anyCoefficientMatched: false,
+                coefficientMatchCount: 0,
+                coefficientTotalExpected: 0
+            });
             continue;
         }
         
-        // ==================== ПОИСК КОЭФФИЦИЕНТА ====================
+        // ========== ПОИСК КОЭФФИЦИЕНТА ==========
         let actualCoefficient = null;
         let coeffSearchLimit = searchCoefficientLines;
         
@@ -267,196 +270,185 @@ async function performAnalysis(filePath, originalName, userId, isRevised, projec
             coeffSearchLimit = Math.min(searchCoefficientLines, distanceToNext);
         }
         
-        const coeffResult = findCoefficientFromIndex(coefficientIndex, currentRow, coeffSearchLimit);
-        if (coeffResult.found) {
-            actualCoefficient = coeffResult.value;
-            if (actualCoefficient !== null && actualCoefficient !== 1) {
-                actualCoefficient = Math.round(actualCoefficient * 100) / 100;
-            }
+        if (coefficientIndex.has(currentRow)) {
+            actualCoefficient = coefficientIndex.get(currentRow);
         } else {
-            // Дополнительный поиск в строке (если коэффициент в той же строке, но не попал в индекс)
             for (let offset = 1; offset <= coeffSearchLimit; offset++) {
                 const checkRow = currentRow + offset;
                 if (coefficientIndex.has(checkRow)) {
                     actualCoefficient = coefficientIndex.get(checkRow);
-                    if (actualCoefficient !== null && actualCoefficient !== 1) {
-                        actualCoefficient = Math.round(actualCoefficient * 100) / 100;
-                    }
                     break;
                 }
             }
         }
         
-        // Если коэффициент не найден, считаем его = 1
-        const effectiveActual = (actualCoefficient === null || actualCoefficient === 0) ? 1 : actualCoefficient;
+        // Нормализуем коэффициент
+        if (actualCoefficient !== null && actualCoefficient !== undefined) {
+            actualCoefficient = Math.round(actualCoefficient * 100) / 100;
+        }
         
-        // ==================== ПОИСК В БД ====================
+        // ========== ПОИСК В БД ==========
         const found = await codesDb.findHierarchicalMatch(extractedCode, sessionCodeCache);
-        
-        // ==================== ОПРЕДЕЛЕНИЕ СТАТУСА ====================
-        let status = 'Доступен';
-        let description = '';
-        let matchType = 'none';
-        let matchedLevel = 'none';
-        let hasCoefficient = false;
-        let coefficientType = 'none';
-        let expectedCoefficient = null;
-        let coefficientMatch = null;
-        let isRestoration = false;
-        let category = 'ok';
-        
-        const isRestorationCode = (found && found.matchType === 'restoration') || 
-                                  (extractedCode && /^5[1-9]\./.test(extractedCode));
-        const isForbidden = (found && found.status === 'Нельзя применять');
-        const hasDbCoefficient = (found && found.coefficient_value !== null && found.coefficient_value !== undefined);
-        const checkRequired = (found && (found.check_coefficient === 1 || found.check_coefficient === true));
+        const coefficients = found?.coefficients || [];
+        const analysis = evaluateCoefficientAnalysis({
+            actualCoefficient: actualCoefficient,
+            expectedCoefficients: coefficients,
+            isRestoration: (found?.matchType === 'restoration'),
+            found: !!found,
+            baseStatus: found?.status || 'Доступен',
+            baseDescription: found?.description || ''
+        });
+        // ⭐ НОВАЯ ЛОГИКА ФОРМИРОВАНИЯ СТАТУСА
+
+// 1. Если реставрация — сразу блокируем
+if (found?.matchType === 'restoration') {
+    // статус уже установлен в evaluateCoefficientAnalysis
+} 
+// 2. Если код запрещён в БД
+else if (found?.status === 'Нельзя применять') {
+    // статус уже установлен в evaluateCoefficientAnalysis
+}
+// 3. Если коэффициентная проверка НЕ ПРОЙДЕНА
+else if (!analysis.coefficientPassed) {
+    // Статус уже "Обратите внимание" из evaluateCoefficientAnalysis
+}
+// 4. Если всё хорошо
+else {
+    // Проверяем, не заблокирован ли код триггером (это отдельная логика)
+    // Если триггер не блокирует — статус "Доступен"
+}
+        // ========== СБОР СТАТИСТИКИ ==========
+        if (analysis.coefficientMatch === true) coefficientMatches++;
+        if (analysis.coefficientMatch === false) coefficientMismatches++;
+        if (analysis.statusCategory === 'warning') statusCounts.warning++;
+        if (analysis.statusCategory === 'notallowed') statusCounts.notAllowed++;
+        if (!found && analysis.statusCategory !== 'text') statusCounts.notFound++;
+        if (found && analysis.statusCategory === 'ok') statusCounts.available++;
         
         if (found) {
-            status = found.status || 'Доступен';
-            description = found.description || '';
-            matchType = found.matchType;
-            matchedLevel = found.matchedLevel || matchType;
-            isRestoration = (found.matchType === 'restoration');
-            
-            if (hasDbCoefficient) {
-                expectedCoefficient = found.coefficient_value;
-                hasCoefficient = true;
-                coefficientType = found.coefficient_type || 'none';
-            }
-            
-            if (matchTypeCount[matchType] !== undefined) matchTypeCount[matchType]++;
+            matchTypeCount[found.matchType] = (matchTypeCount[found.matchType] || 0) + 1;
         } else {
             matchTypeCount.none++;
-            statusCounts.notFound++;
-            status = 'НЕ НАЙДЕН';
-            description = 'Код отсутствует в базе данных';
-            unknownSet.add(extractedCode);
         }
         
-        // ==================== ЛОГИКА ОПРЕДЕЛЕНИЯ ПРОБЛЕМ ====================
-        // Случай 1: Реставрационные работы
-        if (isRestorationCode) {
-            category = 'notallowed';
-            status = 'Нельзя применять';
-            description = 'Реставрационные работы (отделы 51-59). Применение запрещено.';
-            statusCounts.notAllowed++;
-        } 
-        // Случай 2: Запрещённый код
-        else if (isForbidden) {
-            category = 'notallowed';
-            status = 'Нельзя применять';
-            description = found?.description || 'Применение запрещено';
-            statusCounts.notAllowed++;
-        } 
-        // Случай 3: Есть ожидаемый коэффициент в БД
-        else if (hasDbCoefficient && expectedCoefficient !== null) {
-            if (Math.abs(effectiveActual - expectedCoefficient) <= COEFF_TOLERANCE) {
-                coefficientMatch = true;
-                coefficientMatches++;
-                description = `✅ Коэффициент ${formatNumber(effectiveActual)} соответствует ожидаемому (${formatNumber(expectedCoefficient)})`;
-                category = 'ok';
-                status = found?.status || 'Доступен';
-            } else {
-                coefficientMatch = false;
-                coefficientMismatches++;
-                const diff = effectiveActual - expectedCoefficient;
-                const sign = diff > 0 ? 'выше' : 'ниже';
-                description = `⚠️ Коэффициент ${formatNumber(effectiveActual)} ${sign} ожидаемого (${formatNumber(expectedCoefficient)}) на ${Math.abs(diff).toFixed(2)}`;
-                category = 'warning';
-                status = 'Обратите внимание';
-            }
-        } 
-        // Случай 4: Нет ожидаемого коэффициента в БД, но коэффициент > 1
-        else if (effectiveActual > 1) {
-            category = 'warning';
-            status = 'Обратите внимание';
-            coefficientMatch = false;
-            coefficientMismatches++;
-            description = `⚠️ Коэффициент ${formatNumber(effectiveActual)} применён без обоснования (отсутствует в БД)`;
-        } 
-        // Случай 5: Нет ожидаемого коэффициента в БД, коэффициент < 1 (понижающий)
-        else if (effectiveActual < 1) {
-            category = 'ok';
-            status = 'Доступен';
-            description = `ℹ️ Понижающий коэффициент ${formatNumber(effectiveActual)} (проверьте обоснованность)`;
-            coefficientMatch = null;
-        } 
-        // Случай 6: Проверка обязательного коэффициента
-        else if (checkRequired && hasDbCoefficient && effectiveActual !== null) {
-            if (Math.abs(effectiveActual - expectedCoefficient) > COEFF_TOLERANCE) {
-                category = 'warning';
-                status = 'Обратите внимание';
-                coefficientMatch = false;
-                coefficientMismatches++;
-                description = `⚠️ Обязательный коэффициент ${formatNumber(effectiveActual)} не соответствует ожидаемому (${formatNumber(expectedCoefficient)})`;
-            } else {
-                coefficientMatch = true;
-                coefficientMatches++;
-                description = `✅ Обязательный коэффициент ${formatNumber(effectiveActual)} соответствует ожидаемому`;
-            }
-        } 
-        // Случай 7: Всё остальное (норма)
-        else {
-            category = 'ok';
-            status = found ? (status || 'Доступен') : 'НЕ НАЙДЕН';
-            if (!found) {
-                description = 'Код отсутствует в базе данных';
-            }
-        }
+        // ========== ФОРМИРУЕМ РЕЗУЛЬТАТ ==========
+        const totalAmountPos = parseNumber(row[amountCol]);
+        const name = row[nameCol] ? String(row[nameCol]).trim() : '';
+        const unit = row[unitCol] ? String(row[unitCol]).trim() : '';
+        const quantity = parseNumber(row[quantityCol]);
+        const price = parseNumber(row[priceCol]);
         
-        // Подсчёт статистики по категориям
-        if (category === 'notallowed') {
-            statusCounts.notAllowed++;
-        } else if (category === 'warning') {
-            statusCounts.warning++;
-        } else if (category === 'ok' && found) {
-            statusCounts.available++;
-        } else if (!found && category !== 'text') {
-            statusCounts.notFound++;
-        }
-        
-        // ==================== ДОБАВЛЯЕМ РЕЗУЛЬТАТ ====================
         results.push({
             code: fullCell,
             extractedCode: extractedCode,
-            status: status,
-            description: description,
+            status: analysis.status,
+            description: analysis.description,
             found: !!found,
-            matchType: matchType,
-            matchedLevel: matchedLevel,
-            isRestoration: isRestorationCode,
-            hasCoefficient: (effectiveActual !== 1) || hasCoefficient,
-            coefficientType: coefficientType,
-            expectedCoefficient: expectedCoefficient,
-            actualCoefficient: effectiveActual,
-            coefficientMatch: coefficientMatch,
-            coefficientRequired: checkRequired,
-            coefficientChecked: checkRequired,
+            matchType: found?.matchType || 'none',
+            matchedLevel: found?.matchedLevel || 'none',
+            isRestoration: (found?.matchType === 'restoration') || false,
+            hasCoefficient: (actualCoefficient !== null && actualCoefficient !== 1) || (found?.has_coefficient === 1),
+            coefficientType: found?.coefficient_type || 'none',
+            expectedCoefficient: analysis.expectedCoefficient,
+            actualCoefficient: analysis.actualCoefficient,
+            coefficientMatch: analysis.coefficientMatch,
+            coefficientRequired: found?.check_coefficient === 1 || false,
+            coefficientChecked: (found?.check_coefficient === 1) || (found?.coefficients && found.coefficients.length > 0),
             isText: false,
             hasComment: false,
             positionNumber: positionNumber,
             rowNumber: rowNumber,
             fullRow: (row || []).map(cell => cell || '').join('\t'),
-            category: category
+            category: analysis.statusCategory,
+            coefficientChecks: analysis.coefficientChecks || [],
+            allCoefficientsMatched: analysis.allMatched || false,
+            anyCoefficientMatched: analysis.anyMatched || false,
+            coefficientMatchCount: analysis.matchCount || 0,
+            coefficientTotalExpected: analysis.totalExpected || 0,
+            totalAmount: totalAmountPos,
+            quantity: quantity,
+            unit: unit,
+            price: price,
+            name: name,
+            positionName: name,
+            rowNumber: rowNumber,
+            fileName: fixedName
         });
     }
     
-    // ==================== СТАТИСТИКА ====================
     const foundCount = results.filter(r => r.found && !r.isText).length;
     const notFoundCount = results.filter(r => !r.found && !r.isText && !r.isRestoration).length;
     const problemResults = results.filter(r => r.category === 'warning' || r.category === 'notallowed');
+
+    // ================================================================
+    // ========== ПРОВЕРКА ТРИГГЕРОВ ==========
+    // ================================================================
     
-    logSection('СТАТИСТИКА АНАЛИЗА');
-    log(`📊 Всего позиций: ${results.length}`);
-    log(`📊 Найдено в БД: ${foundCount}`);
-    log(`📊 Не найдено: ${notFoundCount}`);
-    log(`📊 Текстовые строки: ${textLines}`);
-    log(`📊 Пропущено некорректных кодов: ${skippedInvalidCodes}`);
-    log(`📊 Коэффициенты: совпало ${coefficientMatches}, не совпало ${coefficientMismatches}`);
-    log(`📊 Предупреждений: ${statusCounts.warning}`);
-    log(`📊 Запрещено: ${statusCounts.notAllowed}`);
+    const triggerResults = await codesDb.checkTriggerInSession(results);
     
-    // ==================== СОХРАНЕНИЕ В БД ====================
+    // Обрабатываем заблокированные коды
+    if (triggerResults.blocked.length > 0) {
+        console.log(`🔔 Найдено ${triggerResults.blocked.length} заблокированных кодов по триггерам`);
+        
+        for (const blocked of triggerResults.blocked) {
+            // Находим соответствующую позицию в результатах
+            const position = results.find(p => {
+                const pCode = p.extractedCode || p.code;
+                return pCode && normalizeCode(pCode) === normalizeCode(blocked.code);
+            });
+            
+            if (position) {
+                // Меняем статус на "Нельзя применять"
+                position.status = 'Нельзя применять';
+                position.statusCategory = 'notallowed';
+                position.description = `🚫 Запрещён триггером "${blocked.triggerCode}": ${blocked.description}`;
+                position.isBlockedByTrigger = true;
+                position.triggerInfo = {
+                    triggerCode: blocked.triggerCode,
+                    triggerId: blocked.triggerId,
+                    mode: 'block'
+                };
+            }
+        }
+    }
+    
+    // Обрабатываем требуемые коды (предупреждения)
+    if (triggerResults.required.length > 0) {
+        console.log(`🔔 Найдено ${triggerResults.required.length} требуемых кодов по триггерам`);
+        
+        for (const required of triggerResults.required) {
+            // Находим позицию с триггерным кодом
+            const position = results.find(p => {
+                const pCode = p.extractedCode || p.code;
+                return pCode && normalizeCode(pCode) === normalizeCode(required.triggerCode);
+            });
+            
+            if (position) {
+                // Если статус не "Нельзя применять", добавляем предупреждение
+                if (position.status !== 'Нельзя применять') {
+                    position.status = 'Обратите внимание';
+                    position.statusCategory = 'warning';
+                    const existingDesc = position.description || '';
+                    position.description = `${existingDesc}\n🔔 Требуется добавить код "${required.code}": ${required.description}`;
+                }
+                position.requiredByTrigger = {
+                    targetCode: required.code,
+                    triggerId: required.triggerId,
+                    description: required.description
+                };
+            }
+        }
+    }
+    
+    // Добавляем информацию о найденных триггерах
+    if (triggerResults.triggersFound.length > 0) {
+        console.log(`🔔 Найдено триггерных кодов: ${triggerResults.triggersFound.length}`);
+    }
+
+    // ================================================================
+    // ========== СОХРАНЕНИЕ В БД ==========
+    // ================================================================
+
     await logsDb.createSession(sessionId, {
         user: { fullname: user.fullname, institution: user.institution },
         ip: ip,
@@ -485,7 +477,10 @@ async function performAnalysis(filePath, originalName, userId, isRevised, projec
     
     await logsDb.addCodeDetailsBatch(sessionId, results);
     
-    // ==================== ВОЗВРАТ РЕЗУЛЬТАТА ====================
+    // ================================================================
+    // ========== ВОЗВРАТ РЕЗУЛЬТАТА ==========
+    // ================================================================
+
     return {
         sessionId: sessionId,
         results: results,
@@ -499,13 +494,24 @@ async function performAnalysis(filePath, originalName, userId, isRevised, projec
             total: results.filter(r => r.hasCoefficient).length,
             matches: coefficientMatches,
             mismatches: coefficientMismatches,
-            requiredButMissing: coefficientRequiredButMissing
+            requiredButMissing: coefficientRequiredButMissing,
+            coefficientChecksDetails: {
+                totalWithMultiple: results.filter(r => r.coefficientTotalExpected > 1).length,
+                allMatched: results.filter(r => r.allCoefficientsMatched && r.coefficientTotalExpected > 0).length,
+                anyMatched: results.filter(r => r.anyCoefficientMatched && !r.allCoefficientsMatched && r.coefficientTotalExpected > 0).length,
+                noneMatched: results.filter(r => r.coefficientTotalExpected > 0 && !r.anyCoefficientMatched).length
+            }
         },
         statusCounts: {
             available: statusCounts.available,
             warning: results.filter(r => r.category === 'warning').length,
             notAllowed: results.filter(r => r.category === 'notallowed').length,
             text: textLines
+        },
+        skippedStats: {
+            skippedCount: skippedCount,
+            skippedReasonGroups: skippedReasonGroups,
+            skippedExamples: skippedReasons.slice(0, 15)
         },
         fileName: fixedName,
         estimateName: estimateName,
@@ -517,14 +523,20 @@ async function performAnalysis(filePath, originalName, userId, isRevised, projec
         totalAmount: totalAmount,
         totalAmountFormatted: totalAmount ? totalAmount.toLocaleString('ru-RU', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : null,
         totalAmountRow: foundRow,
-        checkMode: 'universal_auto_detect',
+        checkMode: 'universal',
         detectedColumns: {
             positionCol: positionCol + 1,
             codeCol: codeCol + 1,
             coeffCol: coeffCol + 1,
             amountCol: amountCol + 1,
-            startRow: startRow + 1,
-            headerRows: headerRows.map(r => r + 1)
+            startRow: startRow + 1
+        },
+        // ========== ДОБАВЛЯЕМ РЕЗУЛЬТАТЫ ТРИГГЕРОВ ==========
+        triggerResults: {
+            blocked: triggerResults.blocked,
+            required: triggerResults.required,
+            triggersFound: triggerResults.triggersFound,
+            total: triggerResults.blocked.length + triggerResults.required.length
         }
     };
 }

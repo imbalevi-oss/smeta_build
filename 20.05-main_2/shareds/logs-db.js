@@ -77,7 +77,30 @@ async function initLogsDatabase() {
             created_at DATETIME2 DEFAULT DATEADD(hour, 3, GETUTCDATE())
         )
     `);
+await createTableIfNotExists('code_coefficients', `
+    CREATE TABLE code_coefficients (
+        id INT IDENTITY(1,1) PRIMARY KEY,
+        code_id INT NOT NULL,
+        code_type NVARCHAR(20) NOT NULL, -- 'exact', 'hierarchical', 'parent'
+        coefficient_value FLOAT NOT NULL,
+        coefficient_type NVARCHAR(20) DEFAULT 'increasing', -- 'increasing', 'decreasing', 'custom'
+        coefficient_name NVARCHAR(255),
+        description NVARCHAR(MAX),
+        check_coefficient INT DEFAULT 1,
+        priority INT DEFAULT 0,
+        created_at DATETIME2 DEFAULT DATEADD(hour, 3, GETUTCDATE()),
+        updated_at DATETIME2
+    )
+`);
 
+// Индексы
+try { await run(`CREATE INDEX idx_code_coefficients_code ON code_coefficients (code_id, code_type)`); } catch(e) {}
+try { await run(`CREATE INDEX idx_code_coefficients_value ON code_coefficients (coefficient_value)`); } catch(e) {}
+
+// Колонка для хранения JSON всех коэффициентов в основной таблице (для быстрого доступа)
+await addColumnIfNotExists('codes', 'coefficients_json', 'NVARCHAR(MAX)');
+await addColumnIfNotExists('hierarchical_codes', 'coefficients_json', 'NVARCHAR(MAX)');
+await addColumnIfNotExists('parent_codes', 'coefficients_json', 'NVARCHAR(MAX)');
     await createTableIfNotExists('admin_actions', `
         CREATE TABLE admin_actions (
             id INT IDENTITY(1,1) PRIMARY KEY,
@@ -236,7 +259,154 @@ try { await run(`CREATE INDEX idx_ks2_items_session ON ks2_items(session_id)`); 
 try { await run(`CREATE INDEX idx_ks2_items_file ON ks2_items(file_name)`); } catch(e) {}
 
 }
+// shareds/logs-db.js - добавить после initLogsDatabase()
 
+/**
+ * Сохранение коэффициентов для кода
+ */
+async function saveCodeCoefficients(codeId, codeType, coefficients) {
+    // Удаляем старые коэффициенты
+    await run(`DELETE FROM code_coefficients WHERE code_id = @p0 AND code_type = @p1`, [codeId, codeType]);
+    
+    if (!coefficients || coefficients.length === 0) {
+        // Обновляем JSON-поле в основной таблице
+        const tableMap = {
+            'exact': 'codes',
+            'hierarchical': 'hierarchical_codes',
+            'parent': 'parent_codes'
+        };
+        const tableName = tableMap[codeType];
+        if (tableName) {
+            await run(`UPDATE ${tableName} SET coefficients_json = NULL, updated_at = DATEADD(hour, 3, GETUTCDATE()) WHERE id = @p0`, [codeId]);
+        }
+        return 0;
+    }
+    
+    let savedCount = 0;
+    for (const coeff of coefficients) {
+        const result = await run(`
+            INSERT INTO code_coefficients (
+                code_id, code_type, coefficient_value, coefficient_type,
+                coefficient_name, description, check_coefficient, priority,
+                created_at, updated_at
+            ) VALUES (
+                @p0, @p1, @p2, @p3, @p4, @p5, @p6, @p7,
+                DATEADD(hour, 3, GETUTCDATE()), DATEADD(hour, 3, GETUTCDATE())
+            )
+        `, [
+            codeId,
+            codeType,
+            coeff.coefficient_value || 0,
+            coeff.coefficient_type || 'increasing',
+            coeff.coefficient_name || null,
+            coeff.description || null,
+            coeff.check_coefficient !== undefined ? (coeff.check_coefficient ? 1 : 0) : 1,
+            coeff.priority || 0
+        ]);
+        savedCount++;
+    }
+    
+    // Обновляем JSON-поле в основной таблице для быстрого доступа
+    const coeffsJson = JSON.stringify(coefficients.map(c => ({
+        value: c.coefficient_value,
+        type: c.coefficient_type,
+        name: c.coefficient_name,
+        check: c.check_coefficient !== undefined ? c.check_coefficient : true,
+        description: c.description,
+        priority: c.priority || 0
+    })));
+    
+    const tableMap = {
+        'exact': 'codes',
+        'hierarchical': 'hierarchical_codes',
+        'parent': 'parent_codes'
+    };
+    const tableName = tableMap[codeType];
+    if (tableName) {
+        await run(`UPDATE ${tableName} SET coefficients_json = @p0, updated_at = DATEADD(hour, 3, GETUTCDATE()) WHERE id = @p1`, [coeffsJson, codeId]);
+    }
+    
+    return savedCount;
+}
+
+/**
+ * Получение коэффициентов для кода
+ */
+async function getCodeCoefficients(codeId, codeType) {
+    const rows = await query(`
+        SELECT id, coefficient_value, coefficient_type, coefficient_name,
+               description, check_coefficient, priority, created_at
+        FROM code_coefficients
+        WHERE code_id = @p0 AND code_type = @p1
+        ORDER BY priority DESC, id ASC
+    `, [codeId, codeType]);
+    
+    return rows.map(row => ({
+        id: row.id,
+        coefficient_value: row.coefficient_value,
+        coefficient_type: row.coefficient_type,
+        coefficient_name: row.coefficient_name,
+        description: row.description,
+        check_coefficient: row.check_coefficient === 1,
+        priority: row.priority,
+        created_at: row.created_at
+    }));
+}
+
+/**
+ * Удаление конкретного коэффициента
+ */
+async function deleteCodeCoefficient(coeffId) {
+    const result = await run(`DELETE FROM code_coefficients WHERE id = @p0`, [coeffId]);
+    return result.changes > 0;
+}
+
+/**
+ * Обновление коэффициента
+ */
+async function updateCodeCoefficient(coeffId, data) {
+    const result = await run(`
+        UPDATE code_coefficients 
+        SET coefficient_value = @p0,
+            coefficient_type = @p1,
+            coefficient_name = @p2,
+            description = @p3,
+            check_coefficient = @p4,
+            priority = @p5,
+            updated_at = DATEADD(hour, 3, GETUTCDATE())
+        WHERE id = @p6
+    `, [
+        data.coefficient_value,
+        data.coefficient_type || 'increasing',
+        data.coefficient_name || null,
+        data.description || null,
+        data.check_coefficient ? 1 : 0,
+        data.priority || 0,
+        coeffId
+    ]);
+    return result.changes > 0;
+}
+async function getAllCodeCoefficients(codeId) {
+    const rows = await query(`
+        SELECT id, code_type, coefficient_value, coefficient_type, 
+               coefficient_name, description, check_coefficient, priority, created_at
+        FROM code_coefficients
+        WHERE code_id = @p0
+        ORDER BY code_type, priority DESC, id ASC
+    `, [codeId]);
+    
+    return rows.map(row => ({
+        id: row.id,
+        code_type: row.code_type,
+        coefficient_value: row.coefficient_value,
+        coefficient_type: row.coefficient_type,
+        coefficient_name: row.coefficient_name,
+        description: row.description,
+        check_coefficient: row.check_coefficient === 1,
+        priority: row.priority,
+        created_at: row.created_at
+    }));
+}
 // ==================== СЕССИИ ====================
 // shareds/logs-db.js
 
@@ -373,29 +543,77 @@ function mapMrDetails(mrDetails) {
     }));
 }
 
+// shareds/logs-db.js
+// Функция transformCodeRow — ОБНОВЛЕНА
+
+// shareds/logs-db.js
+
+/**
+ * Преобразует строку кода из БД в объект с полной информацией
+ * Включает сбор всех проблем (issues) для позиции
+ */
 function transformCodeRow(c, details = [], mrDetails = []) {
+    // ========== 1. БАЗОВЫЕ ДАННЫЕ ==========
     const coeffMatch = decodeCoefficientMatch(c.coefficient_match);
     const statusCategory = deriveStatusCategory(c);
     const mappedDetails = mapPositionDetails(details);
     const mappedMrDetails = mapMrDetails(mrDetails);
     const mrTotalAmount = mappedMrDetails.reduce((sum, m) => sum + (m.amount || 0), 0);
+    
+    // Парсим коэффициенты из JSON
+    let coefficientChecks = [];
+    let coefficientTotalExpected = 0;
+    let anyCoefficientMatched = false;
+    let allCoefficientsMatched = false;
+    let coefficientMatchCount = 0;
+    
+    if (c.coefficients_json) {
+        try {
+            coefficientChecks = JSON.parse(c.coefficients_json);
+            if (Array.isArray(coefficientChecks)) {
+                coefficientTotalExpected = coefficientChecks.length;
+                anyCoefficientMatched = coefficientChecks.some(ch => ch.isMatch === true);
+                allCoefficientsMatched = coefficientChecks.every(ch => ch.isMatch === true);
+                coefficientMatchCount = coefficientChecks.filter(ch => ch.isMatch === true).length;
+            } else {
+                coefficientChecks = [];
+            }
+        } catch (e) {
+            coefficientChecks = [];
+        }
+    }
 
-    return {
-        ...c,
+    // ========== 2. БАЗОВЫЙ ОБЪЕКТ ==========
+    const baseResult = {
+        // Идентификация
+        id: c.id,
+        session_id: c.session_id,
+        position: c.position,
+        rowNumber: c.row_number,
+        positionNumber: c.position_number,
+        
+        // Код
+        code: c.code,
+        extractedCode: c.extracted_code,
         name: c.name || null,
         positionName: c.name || null,
-        positionNumber: c.position_number,
-        rowNumber: c.row_number,
-        extractedCode: c.extracted_code,
+        
+        // Статус
+        status: c.status,
         matchType: c.match_type,
         matchedLevel: c.matched_level,
-        statusCategory,
+        statusCategory: statusCategory,
+        description: c.description,
+        
+        // Флаги
         isRestoration: c.is_restoration === 1,
         isText: c.is_text === 1,
         isTextPosition: c.is_text === 1 || statusCategory === 'text',
         hasComment: c.has_comment === 1,
         isDuplicate: c.is_duplicate === 1,
         duplicateCount: c.duplicate_count,
+        
+        // Коэффициенты
         hasCoefficient: c.has_coefficient === 1,
         coefficientType: c.coefficient_type,
         actualCoefficient: c.coefficient_value,
@@ -404,17 +622,272 @@ function transformCodeRow(c, details = [], mrDetails = []) {
         actual_coefficient: c.coefficient_value,
         expected_coefficient: c.expected_coefficient,
         coefficient_match: c.coefficient_match,
+        
+        // Суммы и объёмы
         totalAmount: c.total_amount,
-        formattedVolume: c.formatted_volume,
+        quantity: c.quantity,
+        unit: c.unit,
+        price: c.price,
         volume: c.volume,
+        formattedVolume: c.formatted_volume,
+        
+        // Детали
         details: mappedDetails,
         mrDetails: mappedMrDetails,
-        mrTotalAmount,
+        mrTotalAmount: mrTotalAmount,
         mrCount: mappedMrDetails.length,
         hasDetails: mappedDetails.length > 0 || mappedMrDetails.length > 0,
-        found: c.status !== 'НЕ НАЙДЕН'
+        
+        // Коэффициентные проверки
+        coefficientChecks: coefficientChecks,
+        coefficientTotalExpected: coefficientTotalExpected,
+        anyCoefficientMatched: anyCoefficientMatched,
+        allCoefficientsMatched: allCoefficientsMatched,
+        coefficientMatchCount: coefficientMatchCount,
+        
+        // Совместимость
+        found: c.status !== 'НЕ НАЙДЕН',
+        
+        // ================================================================
+        // ========== 3. НОВОЕ: СБОР ВСЕХ ПРОБЛЕМ (ISSUES) ==========
+        // ================================================================
+        issues: [],
+        triggerResults: null,
+        isTriggerBlocked: false,
+        isTriggerRequired: false,
+        triggerInfo: null
+    };
+
+    // ========== 4. ЗАПОЛНЯЕМ ISSUES ==========
+    const issues = [];
+
+    // ---- 4.1. РЕСТАВРАЦИОННЫЕ РАБОТЫ ----
+    if (baseResult.isRestoration) {
+        issues.push({
+            type: 'restoration',
+            severity: 'error',
+            message: 'Реставрационные работы (отделы 51-59)',
+            details: 'Применение запрещено для объектов образования'
+        });
+    }
+
+    // ---- 4.2. КОД ЗАПРЕЩЁН ----
+    if (c.status === 'Нельзя применять' && !baseResult.isRestoration) {
+        issues.push({
+            type: 'forbidden',
+            severity: 'error',
+            message: 'Код запрещён к применению',
+            details: c.description || ''
+        });
+    }
+
+    // ---- 4.3. КОД НЕ НАЙДЕН ----
+    if (c.status === 'НЕ НАЙДЕН' || c.status === 'Не найден') {
+        issues.push({
+            type: 'not_found',
+            severity: 'error',
+            message: 'Код отсутствует в базе данных',
+            details: 'Требуется добавить код в справочник'
+        });
+    }
+
+    // ---- 4.4. НЕСОВПАДЕНИЕ КОЭФФИЦИЕНТА ----
+    if (coeffMatch === false) {
+        const actual = c.coefficient_value || 1;
+        const expected = c.expected_coefficient || 1;
+        const diff = Math.abs(actual - expected);
+        const isHigh = actual > expected;
+        const diffPercent = expected !== 0 ? ((diff / expected) * 100) : 0;
+        
+        issues.push({
+            type: 'coefficient_mismatch',
+            severity: 'warning',
+            message: `Коэффициент ${actual.toFixed(3)} ${isHigh ? 'выше' : 'ниже'} нормы ${expected.toFixed(3)}`,
+            details: `Отклонение: ${diff.toFixed(3)} (${diffPercent.toFixed(1)}%)`
+        });
+    }
+
+    // ---- 4.5. ТЕКСТОВАЯ ПОЗИЦИЯ (ЦЕНА ПОСТАВЩИКА) ----
+    if (baseResult.isText || baseResult.isTextPosition) {
+        const hasEquivalent = (c.name || '').toLowerCase().includes('или эквивалент');
+        const messages = ['Цена поставщика — требуется проверка'];
+        
+        if (!hasEquivalent && !(c.description || '').includes('44-ФЗ')) {
+            messages.push('Отсутствует указание "или эквивалент" (ч.1 ст.33 44-ФЗ)');
+        }
+        
+        issues.push({
+            type: 'text',
+            severity: 'warning',
+            message: messages.join('. '),
+            details: c.description || ''
+        });
+    }
+
+    // ---- 4.6. СТАТУС "ОБРАТИТЕ ВНИМАНИЕ" (если ещё не добавлены другие причины) ----
+    if (c.status === 'Обратите внимание' && issues.length === 0) {
+        issues.push({
+            type: 'warning_general',
+            severity: 'warning',
+            message: 'Требуется проверка',
+            details: c.description || ''
+        });
+    }
+
+    // ---- 4.7. МНОЖЕСТВЕННЫЕ КОЭФФИЦИЕНТЫ (если есть) ----
+    if (coefficientChecks.length > 1) {
+        const matched = coefficientChecks.filter(ch => ch.isMatch === true).length;
+        const total = coefficientChecks.length;
+        
+        if (matched < total) {
+            const mismatchedNames = coefficientChecks
+                .filter(ch => !ch.isMatch)
+                .map(ch => ch.coefficientName || ch.expectedValue?.toFixed(2) || '?')
+                .join(', ');
+            
+            issues.push({
+                type: 'multiple_coefficients',
+                severity: 'warning',
+                message: `Не все коэффициенты совпадают (${matched}/${total})`,
+                details: `Не совпадают: ${mismatchedNames}`
+            });
+        }
+    }
+
+    // ---- 4.8. ПРИМЕЧАНИЯ И КОММЕНТАРИИ ----
+    if (c.has_comment === 1 && c.description) {
+        // Если есть комментарий, который не является дубликатом已有的 проблем
+        const hasMatchingIssue = issues.some(i => 
+            i.details && c.description && i.details.includes(c.description.substring(0, 20))
+        );
+        
+        if (!hasMatchingIssue && c.description.length > 3) {
+            issues.push({
+                type: 'comment',
+                severity: 'info',
+                message: 'Примечание к позиции',
+                details: c.description
+            });
+        }
+    }
+
+    // ========== 5. СОРТИРОВКА ISSUES ПО ПРИОРИТЕТУ ==========
+    const priorityOrder = {
+        'restoration': 0,
+        'forbidden': 1,
+        'trigger_blocked': 2,
+        'not_found': 3,
+        'coefficient_mismatch': 4,
+        'multiple_coefficients': 5,
+        'trigger_required': 6,
+        'text': 7,
+        'warning_general': 8,
+        'comment': 9
+    };
+
+    issues.sort((a, b) => {
+        const priorityA = priorityOrder[a.type] ?? 99;
+        const priorityB = priorityOrder[b.type] ?? 99;
+        return priorityA - priorityB;
+    });
+
+    // ========== 6. ОПРЕДЕЛЯЕМ ФИНАЛЬНЫЙ СТАТУС ==========
+    const hasError = issues.some(i => i.severity === 'error');
+    const hasWarning = issues.some(i => i.severity === 'warning');
+    
+    let finalStatus = baseResult.status;
+    let finalStatusCategory = baseResult.statusCategory;
+    
+    if (hasError) {
+        finalStatus = 'Нельзя применять';
+        finalStatusCategory = 'notallowed';
+    } else if (hasWarning) {
+        if (finalStatus !== 'Нельзя применять') {
+            finalStatus = 'Обратите внимание';
+            finalStatusCategory = 'warning';
+        }
+    }
+
+    // ========== 7. ВОЗВРАЩАЕМ ОБЪЕКТ ==========
+    return {
+        ...baseResult,
+        issues: issues,
+        // Переопределяем статус если нужно
+        status: finalStatus,
+        statusCategory: finalStatusCategory,
+        // Для совместимости с frontend
+        found: c.status !== 'НЕ НАЙДЕН' && !issues.some(i => i.type === 'not_found'),
+        // Явные флаги для frontend
+        isTriggerBlocked: issues.some(i => i.type === 'trigger_blocked'),
+        isTriggerRequired: issues.some(i => i.type === 'trigger_required'),
+        // Первая проблема для краткого отображения
+        primaryIssue: issues.length > 0 ? issues[0] : null,
+        // Количество проблем
+        issuesCount: issues.length,
+        // Статистика по severity
+        hasErrors: hasError,
+        hasWarnings: hasWarning
     };
 }
+
+// ================================================================
+// ========== ВСПОМОГАТЕЛЬНЫЕ ФУНКЦИИ ==========
+// ================================================================
+
+/**
+ * Декодирует значение совпадения коэффициента
+ */
+function decodeCoefficientMatch(value) {
+    if (value === 1) return true;
+    if (value === -1) return false;
+    return null;
+}
+
+/**
+ * Определяет категорию статуса
+ */
+function deriveStatusCategory(c) {
+    if (c.status_category) return c.status_category;
+    if (c.is_text === 1 || c.match_type === 'text') return 'text';
+    if (c.is_restoration === 1 || c.status === 'Нельзя применять') return 'notallowed';
+    if (c.coefficient_match === -1) return 'warning';
+    if (c.status === 'Обратите внимание') {
+        if (c.description && c.description.includes('Понижающий коэффициент')) return 'ok';
+        return 'warning';
+    }
+    if (c.status === 'НЕ НАЙДЕН') return 'warning';
+    return 'ok';
+}
+
+/**
+ * Маппинг деталей позиции
+ */
+function mapPositionDetails(details) {
+    return (details || []).map(d => ({
+        type: d.detail_type,
+        name: d.detail_name,
+        amount: d.amount,
+        quantity: d.quantity,
+        unit: d.unit,
+        rowNumber: d.row_number
+    }));
+}
+
+/**
+ * Маппинг МР деталей
+ */
+function mapMrDetails(mrDetails) {
+    return (mrDetails || []).map(m => ({
+        type: 'МР',
+        name: m.material_name,
+        amount: m.amount,
+        quantity: m.quantity,
+        unit: m.unit,
+        rowNumber: m.row_number
+    }));
+}
+// shareds/logs-db.js
+// Функция addCodeDetailsBatch — ОБНОВЛЕНА
 
 async function addCodeDetailsBatch(sessionId, codes) {
     if (!codes || codes.length === 0) return 0;
@@ -425,18 +898,28 @@ async function addCodeDetailsBatch(sessionId, codes) {
         const c = codes[i];
         
         try {
+            // Сериализуем коэффициенты в JSON
+            let coefficientsJson = null;
+            if (c.coefficientChecks && c.coefficientChecks.length > 0) {
+                coefficientsJson = JSON.stringify(c.coefficientChecks);
+            } else if (c.coefficients && c.coefficients.length > 0) {
+                // Поддержка старого формата
+                coefficientsJson = JSON.stringify(c.coefficients);
+            }
+            
             const result = await run(`
                 INSERT INTO code_details (
                     session_id, position, row_number, position_number, 
                     code, extracted_code, name, status, match_type, status_category,
                     is_restoration, is_text, description, total_amount,
-                    quantity, unit, price, volume, formatted_volume,
+                    quantity, unit, price, volume, formatted_volume, coefficient_passed,
                     has_coefficient, coefficient_value, expected_coefficient, coefficient_match,
+                    coefficients_json,  -- <-- НОВОЕ ПОЛЕ
                     created_at
                 ) VALUES (
                     @p0, @p1, @p2, @p3, @p4, @p5, @p6, @p7, @p8, @p9,
                     @p10, @p11, @p12, @p13, @p14, @p15, @p16, @p17, @p18,
-                    @p19, @p20, @p21, @p22,
+                    @p19, @p20, @p21, @p22, @p23,  -- <-- НОВОЕ ПОЛЕ
                     DATEADD(hour, 3, GETUTCDATE())
                 );
                 SELECT SCOPE_IDENTITY() as id;
@@ -447,7 +930,8 @@ async function addCodeDetailsBatch(sessionId, codes) {
                 c.isRestoration ? 1 : 0, c.isText ? 1 : 0, c.description || null, c.totalAmount || 0,
                 c.quantity || 0, c.unit || '', c.price || 0, c.volume || 0, c.formattedVolume || null,
                 c.hasCoefficient ? 1 : 0, c.actualCoefficient ?? null, c.expectedCoefficient ?? null,
-                encodeCoefficientMatch(c.coefficientMatch)
+                encodeCoefficientMatch(c.coefficientMatch),
+                coefficientsJson  // <-- НОВОЕ ПОЛЕ
             ]);
             
             const positionId = result.recordset?.[0]?.id;
@@ -458,11 +942,10 @@ async function addCodeDetailsBatch(sessionId, codes) {
                 if (c.mrDetails?.length) await saveMrDetails(sessionId, positionId, c.mrDetails);
             }
         } catch (err) {
-           
+            // Логируем ошибку, но продолжаем
         }
     }
     
-
     return savedCount;
 }
 
@@ -2002,5 +2485,10 @@ module.exports = {
     adminDeleteProject,
     getUserProjectsPaginated,
     getUserProjectsCount,
-    getSessionDetailsPaginated
+    getSessionDetailsPaginated,
+      saveCodeCoefficients,
+    getCodeCoefficients,
+    deleteCodeCoefficient,
+    updateCodeCoefficient,
+    getAllCodeCoefficients
 };

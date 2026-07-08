@@ -1,16 +1,206 @@
-// modules/results-renderer.js
+// public/modules/results-renderer.js
 // Рендеринг результатов анализа (с поддержкой всех деталей, группировка по типам)
 
 import { AppState, updateState } from './state.js';
 import { safeArray, safeNumber, escapeHtml, formatNumber, getProblemReason, safeString } from '../utils/helpers.js';
 
 let activePopup = null;
+
+// ================================================================
+// ========== ВСПОМОГАТЕЛЬНЫЕ ФУНКЦИИ ДЛЯ ISSUES ==========
+// ================================================================
+
+/**
+ * Приоритеты проблем (0 — самый высокий)
+ */
+const ISSUE_PRIORITY = {
+    'restoration': 0,
+    'forbidden': 1,
+    'trigger_blocked': 2,
+    'not_found': 3,
+    'coefficient_mismatch': 4,
+    'multiple_coefficients': 5,
+    'trigger_required': 6,
+    'text': 7,
+    'warning_general': 8,
+    'comment': 9
+};
+
+/**
+ * Собирает все проблемы для одной позиции (если их нет)
+ */
+function collectIssuesForPosition(pos) {
+    const issues = [];
+    
+    // Если issues уже есть — возвращаем их
+    if (pos.issues && pos.issues.length > 0) {
+        return pos.issues;
+    }
+    
+    // ========== 1. РЕСТАВРАЦИОННЫЕ РАБОТЫ ==========
+    if (pos.isRestoration || pos.is_restoration === 1) {
+        issues.push({
+            type: 'restoration',
+            severity: 'error',
+            message: 'Реставрационные работы (отделы 51-59)',
+            details: 'Применение запрещено для объектов образования'
+        });
+    }
+    
+    // ========== 2. КОД ЗАПРЕЩЁН ==========
+    if (pos.status === 'Нельзя применять' && !pos.isRestoration && !pos.is_restoration) {
+        issues.push({
+            type: 'forbidden',
+            severity: 'error',
+            message: 'Код запрещён к применению',
+            details: pos.description || ''
+        });
+    }
+    
+    // ========== 3. ТРИГГЕР: БЛОКИРОВКА ==========
+    if (pos.isTriggerBlocked || pos.triggerInfo?.mode === 'block') {
+        issues.push({
+            type: 'trigger_blocked',
+            severity: 'error',
+            message: pos.triggerInfo?.description || 'Заблокирован триггерным правилом',
+            details: pos.triggerInfo?.triggerCode ? `Триггер: ${pos.triggerInfo.triggerCode}` : ''
+        });
+    }
+    
+    // ========== 4. ТРИГГЕР: ТРЕБОВАНИЕ ==========
+    if (pos.isTriggerRequired || pos.triggerInfo?.mode === 'require') {
+        issues.push({
+            type: 'trigger_required',
+            severity: 'warning',
+            message: pos.triggerInfo?.description || 'Требуется добавить по триггеру',
+            details: pos.triggerInfo?.triggerCode ? `Триггер: ${pos.triggerInfo.triggerCode}` : ''
+        });
+    }
+    
+    // ========== 5. КОД НЕ НАЙДЕН ==========
+    if (pos.status === 'НЕ НАЙДЕН' || pos.found === false) {
+        issues.push({
+            type: 'not_found',
+            severity: 'error',
+            message: 'Код отсутствует в базе данных',
+            details: 'Требуется добавить код в справочник'
+        });
+    }
+    
+    // ========== 6. НЕСОВПАДЕНИЕ КОЭФФИЦИЕНТА ==========
+    if (pos.coefficientMatch === false || pos.coefficient_match === -1) {
+        const actual = pos.actualCoefficient || pos.actual_coefficient || 1;
+        const expected = pos.expectedCoefficient || pos.expected_coefficient || 1;
+        const diff = Math.abs(actual - expected);
+        const isHigh = actual > expected;
+        const diffPercent = expected !== 0 ? ((diff / expected) * 100) : 0;
+        
+        issues.push({
+            type: 'coefficient_mismatch',
+            severity: 'warning',
+            message: `Коэффициент ${Number(actual).toFixed(3)} ${isHigh ? 'выше' : 'ниже'} нормы ${Number(expected).toFixed(3)}`,
+            details: `Отклонение: ${diff.toFixed(3)} (${diffPercent.toFixed(1)}%)`
+        });
+    }
+    
+    // ========== 7. ТЕКСТОВАЯ ПОЗИЦИЯ (ЦЕНА ПОСТАВЩИКА) ==========
+    if (pos.isText || pos.isTextPosition || pos.is_text === 1) {
+        const nameForCheck = pos.name || pos.original_name || '';
+        const hasEquivalent = nameForCheck.toLowerCase().includes('или эквивалент');
+        const messages = ['Цена поставщика — требуется проверка'];
+        
+        if (!hasEquivalent && !(pos.description || '').includes('44-ФЗ')) {
+            messages.push('Отсутствует указание "или эквивалент" (ч.1 ст.33 44-ФЗ)');
+        }
+        
+        issues.push({
+            type: 'text',
+            severity: 'warning',
+            message: messages.join('. '),
+            details: pos.description || ''
+        });
+    }
+    
+    // ========== 8. СТАТУС "ОБРАТИТЕ ВНИМАНИЕ" (общий) ==========
+    if (pos.status === 'Обратите внимание' && issues.length === 0) {
+        issues.push({
+            type: 'warning_general',
+            severity: 'warning',
+            message: 'Требуется проверка',
+            details: pos.description || ''
+        });
+    }
+    
+    // ========== 9. МНОЖЕСТВЕННЫЕ КОЭФФИЦИЕНТЫ ==========
+    if (pos.coefficientChecks && pos.coefficientChecks.length > 1) {
+        const matched = pos.coefficientChecks.filter(ch => ch.isMatch === true).length;
+        const total = pos.coefficientChecks.length;
+        
+        if (matched < total) {
+            const mismatchedNames = pos.coefficientChecks
+                .filter(ch => !ch.isMatch)
+                .map(ch => ch.coefficientName || ch.expectedValue?.toFixed(2) || '?')
+                .join(', ');
+            
+            issues.push({
+                type: 'multiple_coefficients',
+                severity: 'warning',
+                message: `Не все коэффициенты совпадают (${matched}/${total})`,
+                details: `Не совпадают: ${mismatchedNames}`
+            });
+        }
+    }
+    
+    // Сортируем по приоритету
+    issues.sort((a, b) => (ISSUE_PRIORITY[a.type] ?? 99) - (ISSUE_PRIORITY[b.type] ?? 99));
+    
+    return issues;
+}
+
+/**
+ * Определяет итоговый статус по списку проблем
+ */
+function determineFinalStatus(issues) {
+    // Если есть хоть одна ошибка (error) → "Нельзя применять"
+    if (issues.some(i => i.severity === 'error')) {
+        return {
+            status: 'Нельзя применять',
+            statusCategory: 'notallowed',
+            icon: '❌',
+            badgeClass: 'badge-danger'
+        };
+    }
+    
+    // Если есть предупреждения (warning) → "Обратите внимание"
+    if (issues.some(i => i.severity === 'warning')) {
+        return {
+            status: 'Обратите внимание',
+            statusCategory: 'warning',
+            icon: '⚠️',
+            badgeClass: 'badge-warning'
+        };
+    }
+    
+    // Всё хорошо
+    return {
+        status: 'Доступен',
+        statusCategory: 'ok',
+        icon: '✅',
+        badgeClass: 'badge-success'
+    };
+}
+
+// ================================================================
+// ========== ОСТАЛЬНЫЕ ФУНКЦИИ ==========
+// ================================================================
+
 export function isProblemPosition(pos) {
     if (!pos) return false;
     if (pos.isTextPosition === true || pos.isText === true || pos.is_text === 1) return true;
     if (pos.statusCategory === 'text') return true;
     return pos.statusCategory === 'warning' || pos.statusCategory === 'notallowed';
 }
+
 export function showEstimateResultsView() {
     const estimateView = document.getElementById('estimateResultsView');
     const ks2View = document.getElementById('ks2ResultsView');
@@ -43,7 +233,6 @@ function formatCoefficient(value) {
     if (value === null || value === undefined) return '';
     const num = parseFloat(value);
     if (isNaN(num)) return String(value);
-    // Округляем до 2 знаков и убираем лишние нули в конце
     let formatted = num.toFixed(2).replace(/\.?0+$/, '');
     if (formatted === '') formatted = '0';
     return formatted;
@@ -240,7 +429,10 @@ function showCoefficientPopup(event, actual, expected, code, position) {
     setTimeout(() => document.addEventListener('click', clickOutsideHandler), 100);
 }
 
-// Группировка деталей по типам (ЗП, ЭМ, МР, НР, СП, ЗТР, Прочие)
+// ================================================================
+// ========== ГРУППИРОВКА ДЕТАЛЕЙ ==========
+// ================================================================
+
 function groupDetailsByType(details) {
     const groups = {
         'ЗП': { amount: 0, items: [], icon: 'fa-user-hard-hat', color: '#2563eb' },
@@ -269,7 +461,6 @@ function groupDetailsByType(details) {
     return groups;
 }
 
-// Рендеринг блока деталей для позиции
 function renderDetailsBlock(details, totalAmount, idx, colspan = 6) {
     if (!details || details.length === 0) return '';
     
@@ -330,9 +521,9 @@ function renderDetailsBlock(details, totalAmount, idx, colspan = 6) {
     `;
 }
 
-// public/modules/results-renderer.js
-
-// modules/results-renderer.js
+// ================================================================
+// ========== ОСНОВНАЯ ФУНКЦИЯ РЕНДЕРИНГА ==========
+// ================================================================
 
 export function renderUnifiedTable(positions) {
     showEstimateResultsView();
@@ -361,7 +552,15 @@ export function renderUnifiedTable(positions) {
         const pos = safePositions[idx];
         if (!pos) continue;
         
-        // ✅ ИСПРАВЛЕНО: positionNumber теперь правильно определяется
+        // ================================================================
+        // ========== 1. СОБИРАЕМ ВСЕ ПРОБЛЕМЫ ==========
+        // ================================================================
+        const issues = collectIssuesForPosition(pos);
+        const finalStatus = determineFinalStatus(issues);
+        
+        // ================================================================
+        // ========== 2. БАЗОВЫЕ ДАННЫЕ ==========
+        // ================================================================
         const positionNumber = pos.positionNumber || (idx + 1);
         const code = pos.code || '—';
         const totalCost = safeNumber(pos.total_amount || pos.totalAmount, 0);
@@ -370,47 +569,45 @@ export function renderUnifiedTable(positions) {
             maximumFractionDigits: 2 
         });
         
-        // Имя из разных полей
         const name = safeString(pos.name || pos.original_name || pos.position_name || pos.description || pos.code, '').substring(0, 100);
         
-        let statusHtml = '';
-        let reasonText = '';
+        // ================================================================
+        // ========== 3. СТАТУС ==========
+        // ================================================================
+        let statusHtml = `<span class="badge ${finalStatus.badgeClass}">${finalStatus.icon} ${finalStatus.status}</span>`;
         
-        if (pos.isText || pos.isTextPosition) {
-            statusHtml = '<span class="badge badge-warning">📝 Цена поставщика</span>';
+        // ================================================================
+        // ========== 4. ПРИЧИНЫ (все проблемы) ==========
+        // ================================================================
+        let reasonsHtml = '';
+        if (issues.length > 0) {
+            const reasonsList = issues.map(issue => {
+                const icon = issue.severity === 'error' ? '🔴' : '🟡';
+                const details = issue.details ? `<span style="color:#6b7280;font-size:11px;margin-left:6px;">— ${escapeHtml(issue.details)}</span>` : '';
+                return `<div style="display:flex; align-items:baseline; gap:6px; margin-top:2px; font-size:12px;">
+                    <span>${icon}</span>
+                    <span style="color:#4b5563;">${escapeHtml(issue.message)}</span>
+                    ${details}
+                </div>`;
+            }).join('');
             
-            const nameForCheck = pos.name || pos.original_name || '';
-            const hasEquivalent = nameForCheck.toLowerCase().includes('или эквивалент');
-            let baseReason = pos.description || 'Текстовая строка, требуется проверка';
-            
-            if (!hasEquivalent && !baseReason.includes('44-ФЗ')) {
-                reasonText = baseReason + ' ⚠️ Отсутствует указание "или эквивалент" (ч.1 ст.33 44-ФЗ)';
-            } else {
-                reasonText = baseReason;
-            }
-        } else if (pos.status === 'Нельзя применять' || pos.isRestoration) {
-            statusHtml = '<span class="badge badge-danger">❌ Нельзя применять</span>';
-            reasonText = pos.description || 'Код запрещён к применению';
-        } else if (pos.coefficientMatch === false) {
-            statusHtml = '<span class="badge badge-warning">⚠️ Обратите внимание</span>';
-            reasonText = pos.description || `Коэффициент ${pos.actualCoefficient} превышает норму`;
-        } else if (pos.status === 'Обратите внимание') {
-            statusHtml = '<span class="badge badge-warning">⚠️ Обратите внимание</span>';
-            reasonText = pos.description || 'Требуется проверка';
-        } else if (pos.status === 'НЕ НАЙДЕН' || pos.found === false) {
-            statusHtml = '<span class="badge badge-danger">❌ Не найден</span>';
-            reasonText = pos.description || 'Код отсутствует в базе данных';
-        } else {
-            statusHtml = '<span class="badge badge-success">✅ Доступен</span>';
-            reasonText = pos.description || '';
+            reasonsHtml = `<div style="margin-top:4px;">${reasonsList}</div>`;
         }
         
-        // Колонка с именем файла
+        // Основная причина (первая) для краткого отображения
+        const primaryReason = issues.length > 0 ? issues[0].message : '';
+        
+        // ================================================================
+        // ========== 5. КОЛОНКА С ИМЕНЕМ ФАЙЛА ==========
+        // ================================================================
         let fileNameCell = '';
         if (hasFileNames && pos.fileName) {
             fileNameCell = `<td style="padding:12px; font-size:12px; color:#6b7280;">${escapeHtml(pos.fileName)}</td>`;
         }
         
+        // ================================================================
+        // ========== 6. СТРОКА ТАБЛИЦЫ ==========
+        // ================================================================
         html += `
             <tr class="position-row" data-idx="${idx}" style="cursor:pointer;">
                 <td style="padding:12px; vertical-align:middle; white-space:nowrap;">
@@ -424,7 +621,10 @@ export function renderUnifiedTable(positions) {
                     ${pos.formattedVolume ? `<div style="font-size:11px; color:#059669; margin-top:4px;"><i class="fas fa-calculator"></i> ${escapeHtml(pos.formattedVolume)}</div>` : ''}
                 </td>
                 <td style="padding:12px; white-space:nowrap;">${statusHtml}</td>
-                <td style="padding:12px; max-width:300px; font-size:12px; color:#4b5563; word-break:break-word;">${escapeHtml(reasonText)}</td>
+                <td style="padding:12px; max-width:350px; font-size:12px; color:#4b5563; word-break:break-word;">
+                    ${primaryReason ? `<div><strong>${escapeHtml(primaryReason)}</strong></div>` : ''}
+                    ${reasonsHtml}
+                </td>
                 <td style="padding:12px; text-align:right; font-weight:700; white-space:nowrap;">${totalFormatted} ₽</td>
             </tr>
         `;
@@ -442,6 +642,11 @@ export function renderUnifiedTable(positions) {
         attachRowClickHandlers();
     }, 50);
 }
+
+// ================================================================
+// ========== ОБРАБОТЧИКИ СОБЫТИЙ ==========
+// ================================================================
+
 function attachCoefficientClickHandlers() {
     const coeffElements = document.querySelectorAll('.coefficient-status');
     coeffElements.forEach(el => {
@@ -479,6 +684,10 @@ function handleRowClick(event) {
     }
 }
 
+// ================================================================
+// ========== ФИЛЬТРАЦИЯ И ОТОБРАЖЕНИЕ ==========
+// ================================================================
+
 export function filterAndDisplayResults() {
     if (!AppState.currentResults) updateState('currentResults', []);
     if (!Array.isArray(AppState.currentResults) || AppState.currentResults.length === 0) {
@@ -489,6 +698,7 @@ export function filterAndDisplayResults() {
         }
         return;
     }
+    
     let filtered = [...AppState.currentResults];
     switch (AppState.currentFilter) {
         case 'warning':
@@ -518,7 +728,7 @@ export function filterAndDisplayResults() {
             filtered = AppState.currentResults.filter(c => c);
             break;
     }
-   
+    
     renderUnifiedTable(filtered);
     showReasonsSummary(filtered);
     updateFilterChipsActive();
@@ -530,12 +740,62 @@ function updateFilterChipsActive() {
         if (chip.dataset.status === AppState.currentFilter) chip.classList.add('active');
     });
 }
-// public/modules/results-renderer.js
 
-/**
- * Рендеринг таблицы КС-2
- * @param {Array} items - Позиции КС-2
- */
+function showReasonsSummary(positions) {
+    const safePositions = safeArray(positions);
+    let summaryContainer = document.getElementById('reasonsSummary');
+    if (!summaryContainer) {
+        const resultsCard = document.querySelector('.results-card');
+        if (resultsCard) {
+            summaryContainer = document.createElement('div');
+            summaryContainer.id = 'reasonsSummary';
+            summaryContainer.style.cssText = 'margin-bottom: 16px;';
+            const filterBar = resultsCard.querySelector('.filter-bar');
+            if (filterBar) filterBar.insertAdjacentElement('afterend', summaryContainer);
+            else resultsCard.insertBefore(summaryContainer, resultsCard.firstChild);
+        }
+    }
+    if (!summaryContainer) return;
+    if (safePositions.length === 0) {
+        summaryContainer.classList.add('hidden');
+        return;
+    }
+    
+    // Собираем статистику по проблемам
+    const reasonsCount = {
+        restoration: 0, forbidden: 0, trigger_blocked: 0, trigger_required: 0,
+        coefficient_mismatch: 0, text: 0, not_found: 0, warning_general: 0
+    };
+    
+    for (const pos of safePositions) {
+        const issues = collectIssuesForPosition(pos);
+        for (const issue of issues) {
+            if (reasonsCount[issue.type] !== undefined) {
+                reasonsCount[issue.type]++;
+            }
+        }
+    }
+    
+    const summaryHtml = `
+        <div style="display:flex; flex-wrap:wrap; gap:10px; margin-bottom:16px; padding:8px 0;">
+            ${reasonsCount.trigger_blocked > 0 ? `<div style="background:#fee2e2; border-radius:10px; padding:8px 14px; display:flex; align-items:center; gap:8px;"><span>🚫</span><div><div style="font-weight:700; color:#991b1b;">${reasonsCount.trigger_blocked}</div><div style="font-size:10px; color:#7f1d1d;">Заблокированы</div></div></div>` : ''}
+            ${reasonsCount.restoration > 0 ? `<div style="background:#fee2e2; border-radius:10px; padding:8px 14px; display:flex; align-items:center; gap:8px;"><span>🏛️</span><div><div style="font-weight:700; color:#991b1b;">${reasonsCount.restoration}</div><div style="font-size:10px; color:#7f1d1d;">Реставрационные</div></div></div>` : ''}
+            ${reasonsCount.forbidden > 0 ? `<div style="background:#fee2e2; border-radius:10px; padding:8px 14px; display:flex; align-items:center; gap:8px;"><span>❌</span><div><div style="font-weight:700; color:#991b1b;">${reasonsCount.forbidden}</div><div style="font-size:10px; color:#7f1d1d;">Запрещены</div></div></div>` : ''}
+            ${reasonsCount.not_found > 0 ? `<div style="background:#fef3c7; border-radius:10px; padding:8px 14px; display:flex; align-items:center; gap:8px;"><span>🔍</span><div><div style="font-weight:700; color:#92400e;">${reasonsCount.not_found}</div><div style="font-size:10px; color:#78350f;">Не найдены</div></div></div>` : ''}
+            ${reasonsCount.coefficient_mismatch > 0 ? `<div style="background:#fef3c7; border-radius:10px; padding:8px 14px; display:flex; align-items:center; gap:8px;"><span>📊</span><div><div style="font-weight:700; color:#92400e;">${reasonsCount.coefficient_mismatch}</div><div style="font-size:10px; color:#78350f;">Коэффициенты</div></div></div>` : ''}
+            ${reasonsCount.trigger_required > 0 ? `<div style="background:#fef3c7; border-radius:10px; padding:8px 14px; display:flex; align-items:center; gap:8px;"><span>📌</span><div><div style="font-weight:700; color:#92400e;">${reasonsCount.trigger_required}</div><div style="font-size:10px; color:#78350f;">Требуются</div></div></div>` : ''}
+            ${reasonsCount.text > 0 ? `<div style="background:#ede9fe; border-radius:10px; padding:8px 14px; display:flex; align-items:center; gap:8px;"><span>📝</span><div><div style="font-weight:700; color:#6d28d9;">${reasonsCount.text}</div><div style="font-size:10px; color:#4c1d95;">Цена поставщика</div></div></div>` : ''}
+            ${reasonsCount.warning_general > 0 ? `<div style="background:#fef3c7; border-radius:10px; padding:8px 14px; display:flex; align-items:center; gap:8px;"><span>⚠️</span><div><div style="font-weight:700; color:#92400e;">${reasonsCount.warning_general}</div><div style="font-size:10px; color:#78350f;">Требуют внимания</div></div></div>` : ''}
+        </div>
+    `;
+    summaryContainer.innerHTML = summaryHtml;
+    summaryContainer.classList.remove('hidden');
+}
+
+// ================================================================
+// ========== КС-2 ФУНКЦИИ ==========
+// ================================================================
+
 export function renderKs2Table(items) {
     showKs2ResultsView();
     const tableBody = document.getElementById('ks2TableBody');
@@ -579,7 +839,6 @@ export function renderKs2Table(items) {
             coeffHtml = `<span style="color:#ef4444;font-weight:600;">⚠️</span><div style="font-size:10px;">ожид. ${expected.toLocaleString('ru-RU', { minimumFractionDigits: 2, maximumFractionDigits: 3 })}</div>`;
         }
         
-        // Объём (если есть)
         let volumeHtml = '';
         if (item.volume) {
             volumeHtml = `<div style="font-size: 11px; color: #059669; margin-top: 4px;"><i class="fas fa-calculator"></i> ${escapeHtml(item.volume)}</div>`;
@@ -606,7 +865,6 @@ export function renderKs2Table(items) {
             </tr>
         `;
         
-        // Детали (ЗП, ЭМ, МР, НР, СП)
         if (hasDetails) {
             html += renderKs2DetailsBlock(details, item.total, idx);
         }
@@ -614,19 +872,14 @@ export function renderKs2Table(items) {
     
     tableBody.innerHTML = html;
     
-    // Прикрепляем обработчики для раскрытия деталей
     setTimeout(() => {
         attachKs2RowClickHandlers();
     }, 50);
 }
 
-/**
- * Рендеринг блока деталей для КС-2
- */
 function renderKs2DetailsBlock(details, totalAmount, idx) {
     if (!details || details.length === 0) return '';
     
-    // Группируем детали по типу
     const groups = {
         'ЗП': { amount: 0, items: [], icon: 'fa-user-hard-hat', color: '#2563eb' },
         'ЭМ': { amount: 0, items: [], icon: 'fa-industry', color: '#d97706' },
@@ -693,9 +946,6 @@ function renderKs2DetailsBlock(details, totalAmount, idx) {
     `;
 }
 
-/**
- * Прикрепление обработчиков для строк КС-2
- */
 function attachKs2RowClickHandlers() {
     const rows = document.querySelectorAll('#ks2ResultsView .position-row');
     rows.forEach(row => {
@@ -723,53 +973,8 @@ function handleKs2RowClick(event) {
         }
     }
 }
-function showReasonsSummary(positions) {
-    const safePositions = safeArray(positions);
-    let summaryContainer = document.getElementById('reasonsSummary');
-    if (!summaryContainer) {
-        const resultsCard = document.querySelector('.results-card');
-        if (resultsCard) {
-            summaryContainer = document.createElement('div');
-            summaryContainer.id = 'reasonsSummary';
-            summaryContainer.style.cssText = 'margin-bottom: 16px;';
-            const filterBar = resultsCard.querySelector('.filter-bar');
-            if (filterBar) filterBar.insertAdjacentElement('afterend', summaryContainer);
-            else resultsCard.insertBefore(summaryContainer, resultsCard.firstChild);
-        }
-    }
-    if (!summaryContainer) return;
-    if (safePositions.length === 0) {
-        summaryContainer.classList.add('hidden');
-        return;
-    }
-    const reasonsCount = {
-        restoration: 0, forbidden: 0, coefficient_high: 0, coefficient_low: 0,
-        text: 0, not_found: 0, warning: 0
-    };
-    for (const pos of safePositions) {
-        if (!pos) continue;
-        if (pos.isTextPosition || pos.isText) {
-            reasonsCount.text++;
-            continue;
-        }
-        const reason = getProblemReason(pos);
-        if (reasonsCount[reason.type] !== undefined) reasonsCount[reason.type]++;
-        else reasonsCount.warning++;
-    }
-    const summaryHtml = `
-        <div style="display:flex; flex-wrap:wrap; gap:10px; margin-bottom:16px; padding:8px 0;">
-            ${reasonsCount.coefficient_high > 0 ? `<div style="background:#fef3c7; border-radius:10px; padding:8px 14px; display:flex; align-items:center; gap:8px;"><span>📈</span><div><div style="font-weight:700; color:#92400e;">${reasonsCount.coefficient_high}</div><div style="font-size:10px; color:#78350f;">Обратите внимание</div></div></div>` : ''}
-            ${reasonsCount.coefficient_low > 0 ? `<div style="background:#fef3c7; border-radius:10px; padding:8px 14px; display:flex; align-items:center; gap:8px;"><span>📉</span><div><div style="font-weight:700; color:#92400e;">${reasonsCount.coefficient_low}</div><div style="font-size:10px; color:#78350f;">Обратите внимание</div></div></div>` : ''}
-            ${reasonsCount.restoration > 0 ? `<div style="background:#fee2e2; border-radius:10px; padding:8px 14px; display:flex; align-items:center; gap:8px;"><span>🏛️</span><div><div style="font-weight:700; color:#991b1b;">${reasonsCount.restoration}</div><div style="font-size:10px; color:#7f1d1d;">Реставрационные</div></div></div>` : ''}
-            ${reasonsCount.forbidden > 0 ? `<div style="background:#fee2e2; border-radius:10px; padding:8px 14px; display:flex; align-items:center; gap:8px;"><span>❌</span><div><div style="font-weight:700; color:#991b1b;">${reasonsCount.forbidden}</div><div style="font-size:10px; color:#7f1d1d;">Запрещены</div></div></div>` : ''}
-            ${reasonsCount.text > 0 ? `<div style="background:#ede9fe; border-radius:10px; padding:8px 14px; display:flex; align-items:center; gap:8px;"><span>📝</span><div><div style="font-weight:700; color:#6d28d9;">${reasonsCount.text}</div><div style="font-size:10px; color:#4c1d95;">Цена поставщика</div></div></div>` : ''}
-            ${reasonsCount.not_found > 0 ? `<div style="background:#fef3c7; border-radius:10px; padding:8px 14px; display:flex; align-items:center; gap:8px;"><span>🔍</span><div><div style="font-weight:700; color:#92400e;">${reasonsCount.not_found}</div><div style="font-size:10px; color:#78350f;">Код не найден</div></div></div>` : ''}
-        </div>
-    `;
-    summaryContainer.innerHTML = summaryHtml;
-    summaryContainer.classList.remove('hidden');
-}
 
+// Глобальная функция для toggle деталей
 window.togglePositionDetails = function(idx) {
     const detailsRow = document.getElementById(`details-row-${idx}`);
     const icon = document.getElementById(`toggle-icon-${idx}`);
