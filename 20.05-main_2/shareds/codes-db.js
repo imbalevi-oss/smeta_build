@@ -1808,12 +1808,14 @@ async function checkTriggerInSession(codes) {
     const results = {
         blocked: [],
         required: [],
+        warnings: [],
         triggersFound: []
     };
     
     if (!codes || codes.length === 0) return results;
     
-    // Находим все триггерные коды в сессии
+    const warnedTriggerIds = new Set();
+    
     for (const code of codes) {
         const extractedCode = code.extractedCode || code.code;
         if (!extractedCode) continue;
@@ -1829,7 +1831,19 @@ async function checkTriggerInSession(codes) {
             triggerId: triggerData.id
         });
         
-        // Проверяем каждую цель
+        // warn: сам триггерный шифр в смете → «Обратите внимание»
+        if (triggerData.mode === 'warn' && !warnedTriggerIds.has(triggerData.id)) {
+            warnedTriggerIds.add(triggerData.id);
+            results.warnings.push({
+                code: extractedCode,
+                position: code.positionNumber || code.position,
+                triggerCode: extractedCode,
+                triggerId: triggerData.id,
+                mode: 'warn',
+                description: triggerData.description || 'Триггерный код требует проверки'
+            });
+        }
+        
         for (const target of triggerData.targets) {
             const isTargetPresent = codes.some(c => {
                 const cCode = c.extractedCode || c.code;
@@ -1842,6 +1856,7 @@ async function checkTriggerInSession(codes) {
                     position: code.positionNumber || code.position,
                     triggerCode: extractedCode,
                     triggerId: triggerData.id,
+                    mode: 'block',
                     description: target.description || `Запрещён вместе с ${extractedCode}`
                 });
             } else if (triggerData.mode === 'require' && !isTargetPresent) {
@@ -1850,7 +1865,27 @@ async function checkTriggerInSession(codes) {
                     position: code.positionNumber || code.position,
                     triggerCode: extractedCode,
                     triggerId: triggerData.id,
-                    description: target.description || `Требуется добавить вместе с ${extractedCode}`
+                    mode: 'require',
+                    description: target.description || `Требуется добавить «${target.target_code}» вместе с ${extractedCode}`
+                });
+            } else if (triggerData.mode === 'warn_target' && isTargetPresent) {
+                results.warnings.push({
+                    code: target.target_code,
+                    position: code.positionNumber || code.position,
+                    triggerCode: extractedCode,
+                    triggerId: triggerData.id,
+                    mode: 'warn_target',
+                    description: target.description || `Обратите внимание: «${target.target_code}» применён вместе с ${extractedCode}`
+                });
+            } else if (triggerData.mode === 'warn_missing' && !isTargetPresent) {
+                results.warnings.push({
+                    code: extractedCode,
+                    position: code.positionNumber || code.position,
+                    triggerCode: extractedCode,
+                    triggerId: triggerData.id,
+                    mode: 'warn_missing',
+                    missingTarget: target.target_code,
+                    description: target.description || `Рекомендуется добавить «${target.target_code}» к ${extractedCode}`
                 });
             }
         }

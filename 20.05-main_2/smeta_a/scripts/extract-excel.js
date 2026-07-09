@@ -1,0 +1,17 @@
+const fs = require('fs');
+const path = require('path');
+const lines = fs.readFileSync(path.join(__dirname, '../server.js'), 'utf8').split('\n');
+const body = lines.slice(1520, 1643).join('\n').replace(/\bapp\./g, 'router.');
+const header = `const express = require('express');
+const router = express.Router();
+const codesDb = require('../../shareds/codes-db');
+const logsDb = require('../../shareds/logs-db');
+const usersDb = require('../../shareds/users-db');
+const logger = require('../../shareds/logger');
+const { sendDuplicateError, sendError } = require('../utils/response');
+const ExcelJS = require('exceljs');
+const db = require('../../shareds/db');
+`;
+const out = body.replace(/\s*const ExcelJS = require\('exceljs'\);\n/, '\n');
+fs.writeFileSync(path.join(__dirname, '../routes/excel-report.js'), header + '\n' + out + '\n\nmodule.exports = router;\n');
+console.log('done');

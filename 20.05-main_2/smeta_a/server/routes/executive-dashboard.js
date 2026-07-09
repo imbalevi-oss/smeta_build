@@ -3,8 +3,8 @@
 
 const express = require('express');
 const router = express.Router();
-const executiveDb = require('../shareds/executive-db');
-const logger = require('../shareds/logger');
+const executiveDb = require('../../../shareds/executive-db');
+const logger = require('../../../shareds/logger');
 
 // ==================== MIDDLEWARE ====================
 

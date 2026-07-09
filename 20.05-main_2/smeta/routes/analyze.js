@@ -13,7 +13,7 @@ const codesDb = require('../../shareds/codes-db');
 const logsDb = require('../../shareds/logs-db');
 const usersDb = require('../../shareds/users-db');
 const config = require('../../shareds/config');
-const { parseEstimate, extractCodeFromStrings } = require('../../shareds/estimate-parser');
+const { parseEstimate, extractCodeFromStrings, isSupplierPricePosition, isExcludedFromSupplierPrice } = require('../../shareds/estimate-parser');
 const { parseKS2 } = require('../../shareds/ks2-parser');
 const { evaluateCoefficientAnalysis } = require('../../shareds/coefficient-analyzer');
 
@@ -220,7 +220,7 @@ async function enrichKs2Items(items) {
 
         const analysis = evaluateCoefficientAnalysis({
             actualCoefficient: item.coefficient,
-            expectedCoefficient: found?.coefficient_value,
+            expectedCoefficients: found?.coefficients || [],
             isRestoration: found?.matchType === 'restoration',
             found: !!found,
             baseStatus: found?.status,
@@ -518,9 +518,30 @@ router.post('/analyze-estimates-multiple', requireAuth, upload.array('files', 15
                     const price = pos.price;
 
                     const extractedCode = extracted.code;
-                    const isTextPosition = extracted.isTextPosition || (!extractedCode && codeRaw && codeRaw.length > 0);
+                    const isSupplierPrice = isSupplierPricePosition({
+                        codeRaw,
+                        name,
+                        positionNumber
+                    });
 
-                    if (isTextPosition) {
+                    if (extracted.isTextPosition && !isSupplierPrice) {
+                        skippedCount++;
+                        const reason = isExcludedFromSupplierPrice(codeRaw, name)
+                            ? 'Служебная строка (не цена поставщика)'
+                            : 'Текстовая строка без признаков цены поставщика';
+                        skippedReasonGroups[reason] = (skippedReasonGroups[reason] || 0) + 1;
+                        skippedReasons.push({
+                            positionNumber,
+                            code: codeRaw,
+                            reason,
+                            name: name || '—',
+                            totalAmount: totalAmountPos,
+                            rowNumber: pos.rowNumber
+                        });
+                        continue;
+                    }
+
+                    if (isSupplierPrice) {
                         textCount++;
                         analyzedPositions.push({
                             positionNumber: positionNumber,
@@ -531,7 +552,7 @@ router.post('/analyze-estimates-multiple', requireAuth, upload.array('files', 15
                             status: 'Обратите внимание',
                             statusCategory: 'text',
                             matchType: 'text',
-                            description: '📝 Текстовая строка - цена поставщика',
+                            description: '📝 Цена поставщика — требуется проверка',
                             totalAmount: totalAmountPos,
                             quantity: quantity,
                             unit: unit,
@@ -665,59 +686,72 @@ const analysis = evaluateCoefficientAnalysis({
                 console.log('🔔 Триггеры найдены:', triggerResults.triggersFound?.length || 0);
                 console.log('🚫 Заблокировано:', triggerResults.blocked?.length || 0);
                 console.log('📌 Требуется:', triggerResults.required?.length || 0);
+                console.log('⚠️ Предупреждений:', triggerResults.warnings?.length || 0);
 
-                // Применяем результаты триггеров к позициям (ВЫСШИЙ ПРИОРИТЕТ!)
                 for (const pos of analyzedPositions) {
                     const codeToCheck = pos.extractedCode || pos.code;
-                    
-                    // ========== 1. ПРОВЕРКА НА БЛОКИРОВКУ ==========
-                    const blocked = triggerResults.blocked.find(b => 
+                    if (!codeToCheck) continue;
+
+                    const blocked = triggerResults.blocked.find(b =>
                         normalizeCode(b.code) === normalizeCode(codeToCheck)
                     );
-                    
+
                     if (blocked) {
-                        // Триггер блокирует код → "Нельзя применять" (переопределяет всё!)
                         pos.status = 'Нельзя применять';
                         pos.statusCategory = 'notallowed';
                         pos.isTriggerBlocked = true;
                         pos.triggerInfo = {
                             code: blocked.code,
                             triggerCode: blocked.triggerCode,
+                            mode: blocked.mode || 'block',
                             description: blocked.description || 'Запрещён триггерным правилом'
                         };
-                        
-                        // Сохраняем описание коэффициента, если было
+
                         const coeffDesc = pos.description || '';
                         const triggerDesc = `🚫 ${blocked.description || 'Запрещён вместе с ' + blocked.triggerCode}`;
                         pos.description = coeffDesc ? `${triggerDesc}\n${coeffDesc}` : triggerDesc;
-                        
-                        console.log(`  🚫 Заблокирован: ${pos.extractedCode} (триггер: ${blocked.triggerCode})`);
                         continue;
                     }
-                    
-                    // ========== 2. ПРОВЕРКА НА ТРЕБОВАНИЕ ==========
-                    const required = triggerResults.required.find(r => 
-                        normalizeCode(r.code) === normalizeCode(codeToCheck)
+
+                    const requiredOnTrigger = triggerResults.required.find(r =>
+                        normalizeCode(r.triggerCode) === normalizeCode(codeToCheck)
                     );
-                    
-                    if (required) {
-                        // Если статус ещё не "Нельзя применять", добавляем предупреждение
-                        if (pos.status !== 'Нельзя применять') {
-                            pos.status = 'Обратите внимание';
-                            pos.statusCategory = 'warning';
-                            pos.isTriggerRequired = true;
-                            pos.triggerInfo = {
-                                code: required.code,
-                                triggerCode: required.triggerCode,
-                                description: required.description || 'Требуется добавить по триггеру'
-                            };
-                            
-                            const coeffDesc = pos.description || '';
-                            const triggerDesc = `📌 ${required.description || 'Требуется добавить вместе с ' + required.triggerCode}`;
-                            pos.description = coeffDesc ? `${triggerDesc}\n${coeffDesc}` : triggerDesc;
-                            
-                            console.log(`  📌 Требуется добавить: ${required.code} (триггер: ${required.triggerCode})`);
-                        }
+
+                    if (requiredOnTrigger && pos.status !== 'Нельзя применять') {
+                        pos.status = 'Обратите внимание';
+                        pos.statusCategory = 'warning';
+                        pos.isTriggerRequired = true;
+                        pos.triggerInfo = {
+                            code: requiredOnTrigger.code,
+                            triggerCode: requiredOnTrigger.triggerCode,
+                            mode: requiredOnTrigger.mode || 'require',
+                            description: requiredOnTrigger.description || 'Требуется добавить связанный код'
+                        };
+
+                        const coeffDesc = pos.description || '';
+                        const triggerDesc = `📌 ${requiredOnTrigger.description}`;
+                        pos.description = coeffDesc ? `${triggerDesc}\n${coeffDesc}` : triggerDesc;
+                    }
+
+                    const warning = (triggerResults.warnings || []).find(w =>
+                        normalizeCode(w.code) === normalizeCode(codeToCheck)
+                    );
+
+                    if (warning && pos.status !== 'Нельзя применять') {
+                        pos.status = 'Обратите внимание';
+                        pos.statusCategory = pos.isText ? 'text' : 'warning';
+                        pos.isTriggerWarning = true;
+                        pos.triggerInfo = {
+                            code: warning.code,
+                            triggerCode: warning.triggerCode,
+                            mode: warning.mode,
+                            missingTarget: warning.missingTarget || null,
+                            description: warning.description
+                        };
+
+                        const coeffDesc = pos.description || '';
+                        const triggerDesc = `🔔 ${warning.description}`;
+                        pos.description = coeffDesc ? `${triggerDesc}\n${coeffDesc}` : triggerDesc;
                     }
                 }
 

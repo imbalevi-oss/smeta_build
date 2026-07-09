@@ -64,6 +64,8 @@ function adminLogout() {
 }
 
 // ==================== МОДАЛЬНЫЕ ОКНА ====================
+const MF = () => window.ModalForms;
+
 function openModalElement(modalId) {
     const modal = document.getElementById(modalId);
     if (modal) {
@@ -84,10 +86,29 @@ function closeModalElement(modalId) {
     }
 }
 
-function openModal(title) {
+function openModal(title, options = {}) {
+    const { subtitle = '', size = 'md' } = options;
     const titleEl = document.getElementById('modalTitle');
+    const subtitleEl = document.getElementById('modalSubtitle');
     if (titleEl) titleEl.innerText = title;
+    if (subtitleEl) {
+        if (subtitle) {
+            subtitleEl.innerText = subtitle;
+            subtitleEl.classList.remove('hidden');
+        } else {
+            subtitleEl.innerText = '';
+            subtitleEl.classList.add('hidden');
+        }
+    }
+    MF()?.setModalSize(size);
     openModalElement('modal');
+    MF()?.focusFirstField('modal');
+}
+
+function showFormModal({ title, subtitle = '', size = 'md', body, footer, onReady }) {
+    MF()?.setModalContent({ body, footerHtml: footer || '' });
+    openModal(title, { subtitle, size });
+    if (typeof onReady === 'function') onReady();
 }
 
 function closeModal() {
@@ -96,7 +117,10 @@ function closeModal() {
         modal.classList.add('hidden');
         modal.style.display = 'none';
         document.body.style.overflow = '';
+        document.body.style.paddingRight = '';
     }
+    MF()?.setModalContent({ body: '', footerHtml: '' });
+    MF()?.clearFieldErrors();
 }
 
 function closeSessionModal() {
@@ -109,6 +133,23 @@ function closeUserSessionsModal() {
 
 function closeProjectDetailModal() {
     closeModalElement('projectDetailModal');
+}
+
+function handleModalEscape(e) {
+    if (e.key !== 'Escape') return;
+    const modals = [
+        { id: 'modal', close: closeModal },
+        { id: 'sessionModal', close: closeSessionModal },
+        { id: 'projectDetailModal', close: closeProjectDetailModal },
+        { id: 'userSessionsModal', close: closeUserSessionsModal }
+    ];
+    for (const { id, close } of modals) {
+        const el = document.getElementById(id);
+        if (el && !el.classList.contains('hidden') && el.style.display !== 'none') {
+            close();
+            break;
+        }
+    }
 }
 
 // ==================== УВЕДОМЛЕНИЯ ====================
@@ -657,57 +698,49 @@ async function deleteExactCode(id) {
 // admin.js - ЗАМЕНИТЬ функцию openAddExactModal() на эту версию
 
 function openAddExactModal() {
-    const modalBody = document.getElementById('modalBody');
-    if (!modalBody) return;
-    
-    modalBody.innerHTML = `
-        <div class="form-group">
-            <label>Код *</label>
-            <input type="text" id="newExactCode" placeholder="Например: 1.21-1303-33-6/1" class="font-mono" style="width:100%; padding:10px; border:1px solid #e5e7eb; border-radius:10px;">
-        </div>
-        <div class="form-group">
-            <label>Описание</label>
-            <textarea id="newExactDesc" rows="2" placeholder="Описание работы" style="width:100%; padding:10px; border:1px solid #e5e7eb; border-radius:10px;"></textarea>
-        </div>
-        <div class="form-group">
-            <label>Статус</label>
-            <select id="newExactStatus" style="width:100%; padding:10px; border:1px solid #e5e7eb; border-radius:10px;">
-                <option value="Доступен">✅ Доступен</option>
-                <option value="Обратите внимание">⚠️ Обратите внимание</option>
-                <option value="Нельзя применять">❌ Нельзя применять</option>
-            </select>
-        </div>
-        <div class="form-group">
-            <label style="display:flex; align-items:center; gap:8px; cursor:pointer;">
-                <input type="checkbox" id="newExactRestoration"> Реставрационный код
-            </label>
-        </div>
-        
-        <!-- ===== КОЭФФИЦИЕНТЫ (МНОЖЕСТВЕННЫЕ) ===== -->
-        <div class="form-group">
-            <label style="display:flex; justify-content:space-between; align-items:center;">
-                <span><i class="fas fa-cog"></i> Коэффициенты</span>
-                <button type="button" onclick="addNewCoeffRow()" class="btn-primary btn-sm" style="padding:4px 12px; font-size:12px;">
-                    <i class="fas fa-plus"></i> Добавить коэффициент
-                </button>
-            </label>
-            <div id="newCoefficientsContainer" style="max-height:200px; overflow-y:auto; border:1px solid #e5e7eb; border-radius:8px; padding:10px; margin-top:6px;">
-                <p class="text-center text-gray-500 py-2" style="font-size:13px;" id="newCoeffEmptyMsg">Нет коэффициентов</p>
-            </div>
-            <p style="font-size:11px; color:#6b7280; margin-top:4px;">
-                <i class="fas fa-info-circle"></i> Добавьте несколько коэффициентов для проверки в смете
-            </p>
-        </div>
-        
-        <div style="display: flex; justify-content: flex-end; gap: 12px; margin-top: 20px;">
-            <button onclick="closeModal()" class="btn-outline" style="padding:8px 16px; background:transparent; border:1px solid #e5e7eb; border-radius:10px; cursor:pointer;">Отмена</button>
-            <button onclick="saveExactCodeWithCoeffs()" class="btn-primary" style="padding:8px 16px; background:linear-gradient(135deg, #8b5cf6, #7c3aed); border:none; border-radius:10px; color:white; cursor:pointer;">
-                <i class="fas fa-save"></i> Сохранить
-            </button>
-        </div>
-    `;
-    
-    openModal('Добавление точного кода');
+    const m = MF();
+    if (!m) return;
+
+    showFormModal({
+        title: 'Добавление точного кода',
+        subtitle: 'Шифр расценки и эталонные коэффициенты для проверки в смете',
+        size: 'lg',
+        body: `
+            ${m.row(
+                m.field({
+                    label: 'Код',
+                    required: true,
+                    content: m.codeInput({ id: 'newExactCode', placeholder: '1.21-1303-33-6/1' }),
+                    hint: 'Формат: глава.сборник-отдел-таблица/позиция'
+                }),
+                m.field({
+                    label: 'Статус',
+                    content: m.statusSelect('newExactStatus')
+                })
+            )}
+            ${m.field({
+                label: 'Описание',
+                content: m.textarea({ id: 'newExactDesc', rows: 2, placeholder: 'Описание работы' })
+            })}
+            ${m.checkbox({ id: 'newExactRestoration', label: 'Реставрационный код (отделы 51–59)' })}
+            ${m.section({
+                title: 'Коэффициенты',
+                icon: 'fa-sliders-h',
+                content: `
+                    <div class="coeff-list-header">
+                        <span class="mf-hint" style="margin:0">Эталоны для сравнения в смете</span>
+                        <button type="button" onclick="addNewCoeffRow()" class="btn-primary btn-sm">
+                            <i class="fas fa-plus"></i> Добавить
+                        </button>
+                    </div>
+                    <div id="newCoefficientsContainer" class="coeff-list-box">
+                        <p class="text-center text-gray-500 py-2" style="font-size:13px;" id="newCoeffEmptyMsg">Нет коэффициентов — можно добавить позже</p>
+                    </div>
+                `
+            })}
+        `,
+        footer: m.footer({ submitAction: 'saveExactCodeWithCoeffs', submitLabel: 'Сохранить' })
+    });
 }
 
 // ===== НОВЫЕ ФУНКЦИИ ДЛЯ ДОБАВЛЕНИЯ КОЭФФИЦИЕНТОВ В МОДАЛКАХ СОЗДАНИЯ =====
@@ -1483,45 +1516,50 @@ async function deleteParentCode(id) {
 }
 
 function openAddParentModal() {
-    const modalBody = document.getElementById('modalBody');
-    modalBody.innerHTML = `
-        <div class="form-group">
-            <label>Родительский код *</label>
-            <input type="text" id="newParentCode" placeholder="Например: 1.21-1303" class="font-mono">
-        </div>
-        <div class="form-group">
-            <label>Описание</label>
-            <textarea id="newParentDesc" rows="2"></textarea>
-        </div>
-        <div class="form-group">
-            <label>Статус</label>
-            <select id="newParentStatus">
-                <option value="Доступен">✅ Доступен</option>
-                <option value="Обратите внимание">⚠️ Обратите внимание</option>
-                <option value="Нельзя применять">❌ Нельзя применять</option>
-            </select>
-        </div>
-        <div class="form-group">
-            <label class="flex items-center">
-                <input type="checkbox" id="newParentHasCoefficient"> Имеет коэффициент
-            </label>
-        </div>
-        <div id="newParentCoefficientContainer" class="hidden">
-            <div class="form-group"><input type="number" id="newParentCoefficientValue" step="0.01" placeholder="Значение"></div>
-            <div class="form-group"><select id="newParentCoefficientType"><option value="increasing">Повышающий</option><option value="decreasing">Понижающий</option></select></div>
-        </div>
-        <div style="display: flex; justify-content: flex-end; gap: 12px; margin-top: 20px;">
-            <button onclick="closeModal()" class="btn-outline">Отмена</button>
-            <button onclick="saveParentCode()" class="btn-primary">Сохранить</button>
-        </div>
-    `;
-    const coeffCheckbox = document.getElementById('newParentHasCoefficient');
-    const coeffContainer = document.getElementById('newParentCoefficientContainer');
-    coeffCheckbox.addEventListener('change', () => coeffContainer.classList.toggle('hidden', !coeffCheckbox.checked));
-    openModal('Добавление родительского кода');
+    const m = MF();
+    if (!m) return;
+
+    showFormModal({
+        title: 'Добавление родительского кода',
+        subtitle: 'Групповой шифр для проверки дочерних расценок',
+        body: `
+            ${m.field({
+                label: 'Родительский код',
+                required: true,
+                content: m.codeInput({ id: 'newParentCode', placeholder: '1.21-1303' })
+            })}
+            ${m.field({
+                label: 'Описание',
+                content: m.textarea({ id: 'newParentDesc', rows: 2 })
+            })}
+            ${m.field({
+                label: 'Статус',
+                content: m.statusSelect('newParentStatus')
+            })}
+            ${m.checkbox({ id: 'newParentHasCoefficient', label: 'Имеет коэффициент' })}
+            <div id="newParentCoefficientContainer" class="hidden mf-section-body" style="padding:0;margin-top:-8px;">
+                ${m.row(
+                    m.field({ label: 'Значение', content: m.input({ id: 'newParentCoefficientValue', type: 'number', step: '0.01', placeholder: '1.15' }) }),
+                    m.field({
+                        label: 'Тип',
+                        content: m.select({
+                            id: 'newParentCoefficientType',
+                            options: [
+                                { value: 'increasing', label: '⬆ Повышающий' },
+                                { value: 'decreasing', label: '⬇ Понижающий' }
+                            ]
+                        })
+                    })
+                )}
+            </div>
+        `,
+        footer: m.footer({ submitAction: 'saveParentCode' }),
+        onReady: () => m.bindCoefficientToggle('newParentHasCoefficient', 'newParentCoefficientContainer')
+    });
 }
 
 async function saveParentCode() {
+    const m = MF();
     const code = document.getElementById('newParentCode').value.trim();
     const description = document.getElementById('newParentDesc').value;
     const status = document.getElementById('newParentStatus').value;
@@ -1530,9 +1568,12 @@ async function saveParentCode() {
     if (hasCoefficient) {
         coefficientValue = parseFloat(document.getElementById('newParentCoefficientValue').value);
         coefficientType = document.getElementById('newParentCoefficientType').value;
-        if (isNaN(coefficientValue)) { alert('Введите значение'); return; }
+        if (isNaN(coefficientValue)) {
+            m?.showFieldError('newParentCoefficientValue', 'Введите числовое значение коэффициента');
+            return;
+        }
     }
-    if (!code) { alert('Введите код'); return; }
+    if (!m?.validateRequired([{ id: 'newParentCode', message: 'Введите родительский код' }])) return;
     const res = await fetch('/api/codes/parent', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ Code: code, Description: description, Status: status, HasCoefficient: hasCoefficient, CoefficientValue: coefficientValue, CoefficientType: coefficientType, adminName: currentAdmin?.username }) });
     if (res.ok) { closeModal(); loadParentCodes(); refreshAnalytics(); showSuccess('Код добавлен'); }
     else { const err = await res.json(); alert(err.error || 'Ошибка'); }
@@ -1783,50 +1824,65 @@ async function deleteHierarchicalCode(id) {
 }
 
 function openAddHierarchicalModal() {
-    const modalBody = document.getElementById('modalBody');
-    modalBody.innerHTML = `
-        <div class="form-group">
-            <label>Уровень кода</label>
-            <select id="newHierarchicalLevel" onchange="updateHierarchicalCodeExample()">
-                <option value="1">Глава (1)</option>
-                <option value="2">Сборник (1.21)</option>
-                <option value="3">Отдел (1.21-1303)</option>
-                <option value="4">Таблица (1.21-1303-33)</option>
-            </select>
-        </div>
-        <div class="form-group">
-            <label>Код</label>
-            <input type="text" id="newHierarchicalCode" placeholder="Например: 1.21-1303-33" class="font-mono">
-            <p class="text-xs text-gray-500 mt-1" id="codeExampleHint">Пример: 1.21-1303-33</p>
-        </div>
-        <div class="form-group">
-            <label>Описание</label>
-            <textarea id="newHierarchicalDesc" rows="2"></textarea>
-        </div>
-        <div class="form-group">
-            <label>Статус</label>
-            <select id="newHierarchicalStatus">
-                <option value="Доступен">✅ Доступен</option>
-                <option value="Обратите внимание">⚠️ Обратите внимание</option>
-                <option value="Нельзя применять">❌ Нельзя применять</option>
-            </select>
-        </div>
-        <div class="form-group">
-            <label class="flex items-center"><input type="checkbox" id="newHierarchicalHasCoefficient"> Имеет коэффициент</label>
-        </div>
-        <div id="newHierarchicalCoefficientContainer" class="hidden">
-            <div class="form-group"><input type="number" id="newHierarchicalCoefficientValue" step="0.01" placeholder="Значение"></div>
-            <div class="form-group"><select id="newHierarchicalCoefficientType"><option value="increasing">Повышающий</option><option value="decreasing">Понижающий</option></select></div>
-        </div>
-        <div style="display: flex; justify-content: flex-end; gap: 12px; margin-top: 20px;">
-            <button onclick="closeModal()" class="btn-outline">Отмена</button>
-            <button onclick="saveHierarchicalCode()" class="btn-primary">Сохранить</button>
-        </div>
-    `;
-    const coeffCheckbox = document.getElementById('newHierarchicalHasCoefficient');
-    const coeffContainer = document.getElementById('newHierarchicalCoefficientContainer');
-    coeffCheckbox.addEventListener('change', () => coeffContainer.classList.toggle('hidden', !coeffCheckbox.checked));
-    openModal('Добавление иерархического кода');
+    const m = MF();
+    if (!m) return;
+
+    showFormModal({
+        title: 'Добавление иерархического кода',
+        subtitle: 'Глава, сборник, отдел или таблица',
+        body: `
+            ${m.row(
+                m.field({
+                    label: 'Уровень кода',
+                    content: m.select({
+                        id: 'newHierarchicalLevel',
+                        options: [
+                            { value: '1', label: 'Глава (1)' },
+                            { value: '2', label: 'Сборник (1.21)' },
+                            { value: '3', label: 'Отдел (1.21-1303)' },
+                            { value: '4', label: 'Таблица (1.21-1303-33)' }
+                        ]
+                    })
+                }),
+                m.field({
+                    label: 'Статус',
+                    content: m.statusSelect('newHierarchicalStatus')
+                })
+            )}
+            ${m.field({
+                label: 'Код',
+                required: true,
+                content: m.codeInput({ id: 'newHierarchicalCode', placeholder: '1.21-1303-33' }),
+                hint: '<span id="codeExampleHint">Пример: 1.21-1303-33 (таблица)</span>'
+            })}
+            ${m.field({
+                label: 'Описание',
+                content: m.textarea({ id: 'newHierarchicalDesc', rows: 2 })
+            })}
+            ${m.checkbox({ id: 'newHierarchicalHasCoefficient', label: 'Имеет коэффициент' })}
+            <div id="newHierarchicalCoefficientContainer" class="hidden">
+                ${m.row(
+                    m.field({ label: 'Значение', content: m.input({ id: 'newHierarchicalCoefficientValue', type: 'number', step: '0.01' }) }),
+                    m.field({
+                        label: 'Тип',
+                        content: m.select({
+                            id: 'newHierarchicalCoefficientType',
+                            options: [
+                                { value: 'increasing', label: 'Повышающий' },
+                                { value: 'decreasing', label: 'Понижающий' }
+                            ]
+                        })
+                    })
+                )}
+            </div>
+        `,
+        footer: m.footer({ submitAction: 'saveHierarchicalCode' }),
+        onReady: () => {
+            m.bindCoefficientToggle('newHierarchicalHasCoefficient', 'newHierarchicalCoefficientContainer');
+            document.getElementById('newHierarchicalLevel')?.addEventListener('change', updateHierarchicalCodeExample);
+            updateHierarchicalCodeExample();
+        }
+    });
 }
 
 function updateHierarchicalCodeExample() {
@@ -2117,67 +2173,64 @@ const EXTENDED_RELATION_TYPES = {
 };
 
 function openAddExtendedRelationModal() {
-    const modalBody = document.getElementById('modalBody');
-    modalBody.innerHTML = `
-        <div class="form-group">
-            <label>Тип связи *</label>
-            <select id="relationExtendedType" onchange="toggleRelationConditions()" class="filter-select" style="width:100%">
-                <option value="must_be_together">🤝 Должны быть вместе</option>
-                <option value="conflict">⚡ Противоречат друг другу</option>
-                <option value="check_coefficient">📊 Проверить коэффициенты</option>
-                <option value="conditional">🔍 Условное использование</option>
-            </select>
-            <div id="relationTypeHint" class="text-xs text-gray-500 mt-2 p-2 bg-gray-50 rounded">
-                <i class="fas fa-info-circle"></i> 
-                <span id="typeHintText">Расценки должны использоваться вместе в одной смете</span>
+    const m = MF();
+    if (!m) return;
+
+    showFormModal({
+        title: 'Добавление расширенной связи',
+        subtitle: 'Правила совместного использования расценок',
+        size: 'lg',
+        body: `
+            ${m.field({
+                label: 'Тип связи',
+                required: true,
+                content: m.select({
+                    id: 'relationExtendedType',
+                    options: [
+                        { value: 'must_be_together', label: '🤝 Должны быть вместе' },
+                        { value: 'conflict', label: '⚡ Противоречат друг другу' },
+                        { value: 'check_coefficient', label: '📊 Проверить коэффициенты' },
+                        { value: 'conditional', label: '🔍 Условное использование' }
+                    ]
+                }),
+                hint: '<span id="typeHintText">Расценки должны использоваться вместе в одной смете</span>'
+            })}
+            ${m.row(
+                m.field({
+                    label: 'Исходный код',
+                    required: true,
+                    content: m.codeInput({ id: 'relationSourceCodeExtended' }),
+                    hint: '<span id="sourceCodePreview" class="hidden"></span>'
+                }),
+                m.field({
+                    label: 'Целевой код',
+                    required: true,
+                    content: m.codeInput({ id: 'relationTargetCodeExtended' }),
+                    hint: '<span id="targetCodePreview" class="hidden"></span>'
+                })
+            )}
+            <div id="conditionsContainer" class="hidden">
+                ${m.field({
+                    label: 'Условия использования',
+                    content: '<div id="conditionsFields" class="coeff-list-box"></div>'
+                })}
             </div>
-        </div>
-        
-        <div class="form-group">
-            <label>Исходный код *</label>
-            <div class="input-wrapper">
-                <i class="fas fa-code"></i>
-                <input type="text" id="relationSourceCodeExtended" class="form-control font-mono" placeholder="Например: 1.21-1303-33-6/1">
-            </div>
-            <div id="sourceCodePreview" class="text-xs text-gray-400 mt-1 hidden"></div>
-        </div>
-        
-        <div class="form-group">
-            <label>Целевой код *</label>
-            <div class="input-wrapper">
-                <i class="fas fa-code"></i>
-                <input type="text" id="relationTargetCodeExtended" class="form-control font-mono" placeholder="Например: 1.21-1303-33-7/1">
-            </div>
-            <div id="targetCodePreview" class="text-xs text-gray-400 mt-1 hidden"></div>
-        </div>
-        
-        <div id="conditionsContainer" class="hidden">
-            <div class="form-group">
-                <label><i class="fas fa-sliders-h"></i> Условия использования</label>
-                <div id="conditionsFields" class="bg-gray-50 p-3 rounded-lg"></div>
-            </div>
-        </div>
-        
-        <div class="form-group">
-            <label>Описание связи</label>
-            <textarea id="relationDescriptionExtended" rows="3" class="form-control" placeholder="Опишите, когда и почему используется эта связь, какие коэффициенты должны быть и т.д."></textarea>
-        </div>
-        
-        <div style="display: flex; justify-content: flex-end; gap: 12px; margin-top: 20px;">
-            <button onclick="closeModal()" class="btn-outline"><i class="fas fa-times"></i> Отмена</button>
-            <button onclick="saveExtendedRelation()" class="btn-primary"><i class="fas fa-save"></i> Сохранить связь</button>
-        </div>
-    `;
-    
-    // Добавляем валидацию кодов на лету
-    const sourceInput = document.getElementById('relationSourceCodeExtended');
-    const targetInput = document.getElementById('relationTargetCodeExtended');
-    
-    sourceInput.addEventListener('input', () => validateCodePreview(sourceInput, 'sourceCodePreview'));
-    targetInput.addEventListener('input', () => validateCodePreview(targetInput, 'targetCodePreview'));
-    
-    openModal('➕ Добавление расширенной связи');
-    toggleRelationConditions();
+            ${m.field({
+                label: 'Описание связи',
+                content: m.textarea({ id: 'relationDescriptionExtended', rows: 3, placeholder: 'Когда и почему применяется эта связь' })
+            })}
+        `,
+        footer: m.footer({ submitAction: 'saveExtendedRelation', submitLabel: 'Сохранить связь' }),
+        onReady: () => {
+            const sourceInput = document.getElementById('relationSourceCodeExtended');
+            const targetInput = document.getElementById('relationTargetCodeExtended');
+            const typeSelect = document.getElementById('relationExtendedType');
+            sourceInput?.addEventListener('input', () => validateCodePreview(sourceInput, 'sourceCodePreview'));
+            targetInput?.addEventListener('input', () => validateCodePreview(targetInput, 'targetCodePreview'));
+            typeSelect?.addEventListener('change', toggleRelationConditions);
+            toggleRelationConditions();
+        }
+    });
 }
 
 async function validateCodePreview(input, previewId) {
@@ -3122,53 +3175,121 @@ async function deleteRelation(id) {
 }
 
 function openAddRelationModal() {
-    const modalBody = document.getElementById('modalBody');
-    modalBody.innerHTML = `
-        <div class="form-group"><input type="text" id="relationSourceCode" placeholder="Исходный код" class="font-mono"></div>
-        <div class="form-group"><input type="text" id="relationTargetCode" placeholder="Целевой код" class="font-mono"></div>
-        <div class="form-group"><select id="relationType"><option value="duplicate">🔄 Дублирующий</option><option value="related">🔗 Связанный</option></select></div>
-        <div class="form-group"><textarea id="relationDescription" rows="2" placeholder="Описание"></textarea></div>
-        <div style="display: flex; justify-content: flex-end; gap: 12px; margin-top: 20px;"><button onclick="closeModal()" class="btn-outline">Отмена</button><button onclick="saveRelation()" class="btn-primary">Сохранить</button></div>
-    `;
-    openModal('Добавление связи');
+    const m = MF();
+    if (!m) return;
+
+    showFormModal({
+        title: 'Добавление связи',
+        subtitle: 'Связь между двумя сметными шифрами',
+        body: `
+            ${m.row(
+                m.field({
+                    label: 'Исходный код',
+                    required: true,
+                    content: m.codeInput({ id: 'relationSourceCode' })
+                }),
+                m.field({
+                    label: 'Целевой код',
+                    required: true,
+                    content: m.codeInput({ id: 'relationTargetCode' })
+                })
+            )}
+            ${m.field({
+                label: 'Тип связи',
+                content: m.select({
+                    id: 'relationType',
+                    options: [
+                        { value: 'duplicate', label: '🔄 Дублирующий' },
+                        { value: 'related', label: '🔗 Связанный' }
+                    ]
+                })
+            })}
+            ${m.field({
+                label: 'Описание',
+                content: m.textarea({ id: 'relationDescription', rows: 2, placeholder: 'Когда применяется связь' })
+            })}
+        `,
+        footer: m.footer({ submitAction: 'saveRelation', submitLabel: 'Добавить связь' })
+    });
 }
 
 async function saveRelation() {
+    const m = MF();
+    if (!m?.validateRequired([
+        { id: 'relationSourceCode', message: 'Введите исходный код' },
+        { id: 'relationTargetCode', message: 'Введите целевой код' }
+    ])) return;
+
     const sourceCode = document.getElementById('relationSourceCode').value.trim();
     const targetCode = document.getElementById('relationTargetCode').value.trim();
     const relationType = document.getElementById('relationType').value;
     const description = document.getElementById('relationDescription').value;
-    if (!sourceCode || !targetCode) { alert('Заполните оба поля'); return; }
     const res = await fetch('/api/codes/relations', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ sourceCode, targetCode, relationType, description, adminName: currentAdmin?.username }) });
     if (res.ok) { closeModal(); loadRelations(); showSuccess('Связь добавлена'); }
     else { const err = await res.json(); alert(err.error || 'Ошибка'); }
 }
 // ==================== ПОЛЬЗОВАТЕЛИ - ДЕЙСТВИЯ ====================
 function openAddUserModal() {
-    const modalBody = document.getElementById('modalBody');
-    modalBody.innerHTML = `
-        <div class="form-group"><label>Логин *</label><input type="text" id="newUsername" placeholder="Введите логин"></div>
-        <div class="form-group"><label>Пароль *</label><input type="password" id="newPassword" placeholder="Минимум 4 символа"></div>
-        <div class="form-group"><label>ФИО</label><input type="text" id="newFullname" placeholder="ФИО пользователя"></div>
-        <div class="form-group"><label>Учреждение</label><input type="text" id="newInstitution" placeholder="Название учреждения"></div>
-        <div class="form-group"><label>Роль</label><select id="newRole"><option value="user">👤 Пользователь</option><option value="admin">👑 Администратор</option></select></div>
-        <div style="display: flex; justify-content: flex-end; gap: 12px; margin-top: 20px;">
-            <button onclick="closeModal()" class="btn-outline">Отмена</button>
-            <button onclick="createUser()" class="btn-primary">Создать</button>
-        </div>
-    `;
-    openModal('Добавление пользователя');
+    const m = MF();
+    if (!m) return;
+
+    showFormModal({
+        title: 'Добавление пользователя',
+        subtitle: 'Учётная запись для доступа к анализатору',
+        body: `
+            ${m.row(
+                m.field({
+                    label: 'Логин',
+                    required: true,
+                    content: m.input({ id: 'newUsername', placeholder: 'username', autocomplete: 'off' })
+                }),
+                m.field({
+                    label: 'Пароль',
+                    required: true,
+                    content: m.input({ id: 'newPassword', type: 'password', placeholder: 'Минимум 4 символа', autocomplete: 'new-password' })
+                })
+            )}
+            ${m.row(
+                m.field({
+                    label: 'ФИО',
+                    content: m.input({ id: 'newFullname', placeholder: 'Иванов И.И.' })
+                }),
+                m.field({
+                    label: 'Учреждение',
+                    content: m.input({ id: 'newInstitution', placeholder: 'Название организации' })
+                })
+            )}
+            ${m.field({
+                label: 'Роль',
+                content: m.select({
+                    id: 'newRole',
+                    options: [
+                        { value: 'user', label: '👤 Пользователь' },
+                        { value: 'admin', label: '👑 Администратор' }
+                    ]
+                })
+            })}
+        `,
+        footer: m.footer({ submitAction: 'createUser', submitLabel: 'Создать', submitIcon: 'fa-user-plus' })
+    });
 }
 
 async function createUser() {
+    const m = MF();
     const username = document.getElementById('newUsername').value.trim();
     const password = document.getElementById('newPassword').value;
     const fullname = document.getElementById('newFullname').value.trim();
     const institution = document.getElementById('newInstitution').value.trim();
     const role = document.getElementById('newRole').value;
-    
-    if (!username) { alert('Введите логин'); return; }
-    if (!password || password.length < 4) { alert('Пароль должен быть минимум 4 символа'); return; }
+
+    if (!m?.validateRequired([
+        { id: 'newUsername', message: 'Введите логин' },
+        { id: 'newPassword', message: 'Введите пароль' }
+    ])) return;
+    if (password.length < 4) {
+        m?.showFieldError('newPassword', 'Пароль должен быть минимум 4 символа');
+        return;
+    }
     
     const res = await fetch('/api/users', {
         method: 'POST',
@@ -3183,22 +3304,65 @@ async function createUser() {
 async function openEditUserModal(userId) {
     const user = currentUsers.find(u => u.id === userId);
     if (!user) return;
-    
-    const modalBody = document.getElementById('modalBody');
-    modalBody.innerHTML = `
-        <input type="hidden" id="editUserId" value="${user.id}">
-        <div class="form-group"><label>Логин</label><input type="text" value="${escapeHtml(user.username)}" class="bg-gray-100" readonly disabled></div>
-        <div class="form-group"><label>Новый пароль</label><input type="password" id="editPassword" placeholder="Оставьте пустым если не менять"></div>
-        <div class="form-group"><label>ФИО</label><input type="text" id="editFullname" value="${escapeHtml(user.fullname || '')}"></div>
-        <div class="form-group"><label>Учреждение</label><input type="text" id="editInstitution" value="${escapeHtml(user.institution || '')}"></div>
-        <div class="form-group"><label>Роль</label><select id="editRole" ${user.role === 'admin' ? 'disabled' : ''}><option value="user" ${user.role === 'user' ? 'selected' : ''}>Пользователь</option><option value="admin" ${user.role === 'admin' ? 'selected' : ''}>Администратор</option></select></div>
-        <div class="form-group"><label>Статус</label><select id="editStatus"><option value="1" ${user.is_active ? 'selected' : ''}>Активен</option><option value="0" ${!user.is_active ? 'selected' : ''}>Заблокирован</option></select></div>
-        <div style="display: flex; justify-content: flex-end; gap: 12px; margin-top: 20px;">
-            <button onclick="closeModal()" class="btn-outline">Отмена</button>
-            <button onclick="updateUser()" class="btn-primary">Сохранить</button>
-        </div>
-    `;
-    openModal('Редактирование пользователя');
+    const m = MF();
+    if (!m) return;
+
+    showFormModal({
+        title: 'Редактирование пользователя',
+        subtitle: user.username,
+        body: `
+            <input type="hidden" id="editUserId" value="${user.id}">
+            ${m.field({
+                label: 'Логин',
+                content: m.input({ value: user.username, readonly: true, disabled: true, className: 'bg-gray-100' })
+            })}
+            ${m.field({
+                label: 'Новый пароль',
+                hint: 'Оставьте пустым, если не меняете',
+                content: m.input({ id: 'editPassword', type: 'password', placeholder: '••••••••', autocomplete: 'new-password' })
+            })}
+            ${m.row(
+                m.field({
+                    label: 'ФИО',
+                    content: m.input({ id: 'editFullname', value: user.fullname || '' })
+                }),
+                m.field({
+                    label: 'Учреждение',
+                    content: m.input({ id: 'editInstitution', value: user.institution || '' })
+                })
+            )}
+            ${m.row(
+                m.field({
+                    label: 'Роль',
+                    content: m.select({
+                        id: 'editRole',
+                        value: user.role,
+                        options: [
+                            { value: 'user', label: 'Пользователь' },
+                            { value: 'admin', label: 'Администратор' }
+                        ]
+                    })
+                }),
+                m.field({
+                    label: 'Статус',
+                    content: m.select({
+                        id: 'editStatus',
+                        value: user.is_active ? '1' : '0',
+                        options: [
+                            { value: '1', label: '✅ Активен' },
+                            { value: '0', label: '🚫 Заблокирован' }
+                        ]
+                    })
+                })
+            )}
+        `,
+        footer: m.footer({ submitAction: 'updateUser' }),
+        onReady: () => {
+            if (user.role === 'admin') {
+                document.getElementById('editRole')?.setAttribute('disabled', 'disabled');
+            }
+        }
+    });
 }
 
 async function updateUser() {
@@ -3770,17 +3934,23 @@ function renderTriggersTable(triggers) {
     }
     
     tbody.innerHTML = triggers.map(trigger => {
-        const modeLabels = {
-            'block': '🚫 Блокировка',
-            'require': '✅ Требование'
-        };
+        const modeInfo = MF()?.getTriggerMode(trigger.mode);
+        const modeLabel = modeInfo
+            ? `${modeInfo.icon} ${modeInfo.shortLabel}`
+            : trigger.mode;
         const modeColors = {
-            'block': '#fee2e2',
-            'require': '#dcfce7'
+            block: '#fee2e2',
+            require: '#dbeafe',
+            warn: '#fef3c7',
+            warn_target: '#fef3c7',
+            warn_missing: '#e0e7ff'
         };
         const modeTextColors = {
-            'block': '#991b1b',
-            'require': '#166534'
+            block: '#991b1b',
+            require: '#1e40af',
+            warn: '#92400e',
+            warn_target: '#92400e',
+            warn_missing: '#3730a3'
         };
         
         const targetsList = (trigger.targets || []).map(t => 
@@ -3794,7 +3964,7 @@ function renderTriggersTable(triggers) {
                 <td>
                     <span class="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-medium" 
                           style="background:${modeColors[trigger.mode] || '#f3f4f6'}; color:${modeTextColors[trigger.mode] || '#374151'}">
-                        ${modeLabels[trigger.mode] || trigger.mode}
+                        ${modeLabel}
                     </span>
                 </td>
                 <td>
@@ -3827,67 +3997,71 @@ function renderTriggersTable(triggers) {
  * Открыть модалку создания триггера
  */
 function openAddTriggerModal() {
-    const modalBody = document.getElementById('modalBody');
-    modalBody.innerHTML = `
-        <div class="form-group">
-            <label>Триггерный код *</label>
-            <input type="text" id="newTriggerCode" class="font-mono" placeholder="Например: 1.21-1303-33-6/1">
-            <p class="text-xs text-gray-500 mt-1">Код, который будет триггером при обнаружении в смете</p>
-        </div>
-        <div class="form-group">
-            <label>Режим *</label>
-            <select id="newTriggerMode">
-                <option value="block">🚫 Блокировка — запрещает использование целевых кодов</option>
-                <option value="require">✅ Требование — требует наличия целевых кодов</option>
-            </select>
-        </div>
-        <div class="form-group">
-            <label>Целевые коды</label>
-            <div id="triggerTargetsContainer">
-                <div class="target-row" style="display:flex; gap:8px; margin-bottom:8px;">
-                    <input type="text" class="target-code-input font-mono flex-grow" placeholder="Код">
-                    <button type="button" class="btn-outline" onclick="removeTargetRow(this)" style="padding:4px 8px;">
-                        <i class="fas fa-times"></i>
+    const m = MF();
+    if (!m) return;
+
+    showFormModal({
+        title: 'Создание триггерного кода',
+        subtitle: 'Правило срабатывает при обнаружении шифра в смете',
+        size: 'lg',
+        body: `
+            ${m.row(
+                m.field({
+                    label: 'Триггерный код',
+                    required: true,
+                    content: m.codeInput({ id: 'newTriggerCode', placeholder: '1.21-1303-33-6/1' }),
+                    hint: 'Шифр, при наличии которого срабатывает правило'
+                }),
+                m.field({
+                    label: 'Режим срабатывания',
+                    required: true,
+                    content: `
+                        ${m.triggerModeSelect({ id: 'newTriggerMode' })}
+                        <p class="mf-hint mf-mode-hint" id="newTriggerModeHint"></p>
+                    `,
+                    hint: 'Выберите, что должно произойти при обнаружении триггера в смете'
+                })
+            )}
+            ${m.section({
+                title: 'Целевые коды',
+                icon: 'fa-bullseye',
+                content: `
+                    <div id="triggerTargetsContainer" class="target-rows">
+                        <div class="target-row">
+                            ${m.codeInput({ extraClass: 'target-code-input', placeholder: 'Связанный шифр' })}
+                            <button type="button" class="btn-outline btn-sm" onclick="removeTargetRow(this)" title="Удалить">
+                                <i class="fas fa-times"></i>
+                            </button>
+                        </div>
+                    </div>
+                    <button type="button" onclick="addTargetRow()" class="btn-outline btn-sm" style="margin-top:10px">
+                        <i class="fas fa-plus"></i> Добавить код
                     </button>
-                </div>
-            </div>
-            <button type="button" onclick="addTargetRow()" class="btn-outline btn-sm mt-1">
-                <i class="fas fa-plus"></i> Добавить код
-            </button>
-            <p class="text-xs text-gray-500 mt-2">
-                <i class="fas fa-info-circle"></i> 
-                Для режима <strong>Блокировка</strong> — эти коды будут запрещены вместе с триггером.<br>
-                Для режима <strong>Требование</strong> — эти коды должны присутствовать вместе с триггером.
-            </p>
-        </div>
-        <div class="form-group">
-            <label>Описание</label>
-            <textarea id="newTriggerDescription" rows="2" placeholder="Описание работы триггера"></textarea>
-        </div>
-        <div class="form-group">
-            <label style="display:flex; align-items:center; gap:8px; cursor:pointer;">
-                <input type="checkbox" id="newTriggerActive" checked> Активен
-            </label>
-        </div>
-        <div style="display: flex; justify-content: flex-end; gap: 12px; margin-top: 20px;">
-            <button onclick="closeModal()" class="btn-outline">Отмена</button>
-            <button onclick="saveTrigger()" class="btn-primary"><i class="fas fa-save"></i> Создать триггер</button>
-        </div>
-    `;
-    openModal('🔔 Создание триггерного кода');
+                    <p class="mf-hint">Укажите шифры, с которыми связан этот триггер (для режимов «Запрет», «Обязательно», «Внимание: связанный»).</p>
+                `
+            })}
+            ${m.field({
+                label: 'Описание',
+                content: m.textarea({ id: 'newTriggerDescription', rows: 2, placeholder: 'Пояснение для эксперта сметы' })
+            })}
+            ${m.checkbox({ id: 'newTriggerActive', label: 'Триггер активен', checked: true })}
+        `,
+        footer: m.footer({ submitAction: 'saveTrigger', submitLabel: 'Создать триггер', submitIcon: 'fa-bell' }),
+        onReady: () => m.bindTriggerModeHint('newTriggerMode', 'newTriggerModeHint')
+    });
 }
 
 /**
  * Добавить строку целевого кода
  */
 function addTargetRow(code = '') {
+    const m = MF();
     const container = document.getElementById('triggerTargetsContainer');
     const row = document.createElement('div');
     row.className = 'target-row';
-    row.style.cssText = 'display:flex; gap:8px; margin-bottom:8px;';
     row.innerHTML = `
-        <input type="text" class="target-code-input font-mono flex-grow" placeholder="Код" value="${escapeHtml(code)}">
-        <button type="button" class="btn-outline" onclick="removeTargetRow(this)" style="padding:4px 8px;">
+        ${m ? m.codeInput({ extraClass: 'target-code-input', placeholder: 'Связанный шифр', value: code }) : `<input type="text" class="target-code-input font-mono mf-input" placeholder="Код" value="${escapeHtml(code)}">`}
+        <button type="button" class="btn-outline btn-sm" onclick="removeTargetRow(this)" title="Удалить">
             <i class="fas fa-times"></i>
         </button>
     `;
@@ -3909,15 +4083,13 @@ function removeTargetRow(button) {
  * Сохранить триггер
  */
 async function saveTrigger() {
+    const m = MF();
     const triggerCode = document.getElementById('newTriggerCode').value.trim();
     const mode = document.getElementById('newTriggerMode').value;
     const description = document.getElementById('newTriggerDescription').value;
     const isActive = document.getElementById('newTriggerActive').checked;
-    
-    if (!triggerCode) {
-        showError('Введите код триггера');
-        return;
-    }
+
+    if (!m?.validateRequired([{ id: 'newTriggerCode', message: 'Введите триггерный код' }])) return;
     
     // Собираем целевые коды
     const targetInputs = document.querySelectorAll('.target-code-input');
@@ -3972,61 +4144,69 @@ async function openEditTriggerModal(id) {
         }
         
         const trigger = data.data;
-        
-        const modalBody = document.getElementById('modalBody');
-        modalBody.innerHTML = `
-            <input type="hidden" id="editTriggerId" value="${trigger.id}">
-            <div class="form-group">
-                <label>Триггерный код *</label>
-                <input type="text" id="editTriggerCode" class="font-mono" value="${escapeHtml(trigger.trigger_code)}">
-            </div>
-            <div class="form-group">
-                <label>Режим *</label>
-                <select id="editTriggerMode">
-                    <option value="block" ${trigger.mode === 'block' ? 'selected' : ''}>🚫 Блокировка</option>
-                    <option value="require" ${trigger.mode === 'require' ? 'selected' : ''}>✅ Требование</option>
-                </select>
-            </div>
-            <div class="form-group">
-                <label>Целевые коды</label>
-                <div id="editTargetsContainer">
-                    ${(trigger.targets || []).map(t => `
-                        <div class="target-row" style="display:flex; gap:8px; margin-bottom:8px;">
-                            <input type="text" class="target-code-input font-mono flex-grow" value="${escapeHtml(t.target_code)}" placeholder="Код">
-                            <input type="hidden" class="target-id-input" value="${t.id}">
-                            <button type="button" class="btn-outline" onclick="removeEditTargetRow(this)" style="padding:4px 8px;">
-                                <i class="fas fa-times"></i>
-                            </button>
-                        </div>
-                    `).join('')}
-                    ${(trigger.targets || []).length === 0 ? `
-                        <div class="target-row" style="display:flex; gap:8px; margin-bottom:8px;">
-                            <input type="text" class="target-code-input font-mono flex-grow" placeholder="Код">
-                            <button type="button" class="btn-outline" onclick="removeEditTargetRow(this)" style="padding:4px 8px;">
-                                <i class="fas fa-times"></i>
-                            </button>
-                        </div>
-                    ` : ''}
+        const m = MF();
+        if (!m) return;
+
+        const targetsHtml = (trigger.targets || []).length
+            ? (trigger.targets || []).map(t => `
+                <div class="target-row">
+                    ${m.codeInput({ extraClass: 'target-code-input', value: t.target_code, placeholder: 'Связанный шифр' })}
+                    <input type="hidden" class="target-id-input" value="${t.id}">
+                    <button type="button" class="btn-outline btn-sm" onclick="removeEditTargetRow(this)" title="Удалить">
+                        <i class="fas fa-times"></i>
+                    </button>
                 </div>
-                <button type="button" onclick="addEditTargetRow()" class="btn-outline btn-sm mt-1">
-                    <i class="fas fa-plus"></i> Добавить код
-                </button>
-            </div>
-            <div class="form-group">
-                <label>Описание</label>
-                <textarea id="editTriggerDescription" rows="2">${escapeHtml(trigger.description || '')}</textarea>
-            </div>
-            <div class="form-group">
-                <label style="display:flex; align-items:center; gap:8px; cursor:pointer;">
-                    <input type="checkbox" id="editTriggerActive" ${trigger.is_active ? 'checked' : ''}> Активен
-                </label>
-            </div>
-            <div style="display: flex; justify-content: flex-end; gap: 12px; margin-top: 20px;">
-                <button onclick="closeModal()" class="btn-outline">Отмена</button>
-                <button onclick="updateTrigger()" class="btn-primary"><i class="fas fa-save"></i> Сохранить</button>
-            </div>
-        `;
-        openModal(`🔔 Редактирование триггера: ${trigger.trigger_code}`);
+            `).join('')
+            : `
+                <div class="target-row">
+                    ${m.codeInput({ extraClass: 'target-code-input', placeholder: 'Связанный шифр' })}
+                    <input type="hidden" class="target-id-input" value="">
+                    <button type="button" class="btn-outline btn-sm" onclick="removeEditTargetRow(this)" title="Удалить">
+                        <i class="fas fa-times"></i>
+                    </button>
+                </div>
+            `;
+
+        showFormModal({
+            title: `Редактирование триггера`,
+            subtitle: trigger.trigger_code,
+            size: 'lg',
+            body: `
+                <input type="hidden" id="editTriggerId" value="${trigger.id}">
+                ${m.row(
+                    m.field({
+                        label: 'Триггерный код',
+                        required: true,
+                        content: m.codeInput({ id: 'editTriggerCode', value: trigger.trigger_code })
+                    }),
+                    m.field({
+                        label: 'Режим срабатывания',
+                        required: true,
+                        content: `
+                            ${m.triggerModeSelect({ id: 'editTriggerMode', value: trigger.mode })}
+                            <p class="mf-hint mf-mode-hint" id="editTriggerModeHint"></p>
+                        `
+                    })
+                )}
+                ${m.section({
+                    title: 'Целевые коды',
+                    icon: 'fa-bullseye',
+                    content: `
+                        <div id="editTargetsContainer" class="target-rows">${targetsHtml}</div>
+                        <button type="button" onclick="addEditTargetRow()" class="btn-outline btn-sm" style="margin-top:10px">
+                            <i class="fas fa-plus"></i> Добавить код
+                        </button>
+                    `
+                })}
+                ${m.field({
+                    label: 'Описание',
+                    content: m.textarea({ id: 'editTriggerDescription', rows: 2, value: trigger.description || '' })
+                })}
+                ${m.checkbox({ id: 'editTriggerActive', label: 'Триггер активен', checked: !!trigger.is_active })}
+            `,
+            footer: m.footer({ submitAction: 'updateTrigger' }),
+            onReady: () => m.bindTriggerModeHint('editTriggerMode', 'editTriggerModeHint')
+        });
     } catch (err) {
         console.error('[triggers] openEditTriggerModal error:', err);
         showError('Ошибка загрузки триггера');
@@ -4037,14 +4217,14 @@ async function openEditTriggerModal(id) {
  * Добавить строку целевого кода в редактировании
  */
 function addEditTargetRow() {
+    const m = MF();
     const container = document.getElementById('editTargetsContainer');
     const row = document.createElement('div');
     row.className = 'target-row';
-    row.style.cssText = 'display:flex; gap:8px; margin-bottom:8px;';
     row.innerHTML = `
-        <input type="text" class="target-code-input font-mono flex-grow" placeholder="Код">
+        ${m ? m.codeInput({ extraClass: 'target-code-input', placeholder: 'Связанный шифр' }) : '<input type="text" class="target-code-input font-mono mf-input" placeholder="Код">'}
         <input type="hidden" class="target-id-input" value="">
-        <button type="button" class="btn-outline" onclick="removeEditTargetRow(this)" style="padding:4px 8px;">
+        <button type="button" class="btn-outline btn-sm" onclick="removeEditTargetRow(this)" title="Удалить">
             <i class="fas fa-times"></i>
         </button>
     `;
@@ -4292,6 +4472,7 @@ function initApp() {
     
     // Настройка закрытия модалок по клику на оверлей
     setupModalOverlayClose();
+    document.addEventListener('keydown', handleModalEscape);
     
     // Обновляем время последнего обновления
     const lastUpdateEl = document.getElementById('lastUpdate');
@@ -4304,14 +4485,17 @@ function initApp() {
 
 // ==================== ЗАКРЫТИЕ МОДАЛОК ПО КЛИКУ НА ОВЕРЛЕЙ ====================
 function setupModalOverlayClose() {
-    const modals = ['modal', 'sessionModal', 'projectDetailModal', 'userSessionsModal'];
-    modals.forEach(modalId => {
-        const modal = document.getElementById(modalId);
+    const modals = [
+        { id: 'modal', close: closeModal },
+        { id: 'sessionModal', close: closeSessionModal },
+        { id: 'projectDetailModal', close: closeProjectDetailModal },
+        { id: 'userSessionsModal', close: closeUserSessionsModal }
+    ];
+    modals.forEach(({ id, close }) => {
+        const modal = document.getElementById(id);
         if (modal) {
             modal.addEventListener('click', function(e) {
-                if (e.target === this) {
-                    closeModalElement(modalId);
-                }
+                if (e.target === this) close();
             });
         }
     });

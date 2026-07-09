@@ -1,26 +1,25 @@
 // shareds/coefficient-analyzer.js
-// Логика проверки коэффициентов — РАСШИРЕННАЯ ВЕРСИЯ С ПОДДЕРЖКОЙ МНОЖЕСТВЕННЫХ КОЭФФФИЦИЕНТОВ
+// Логика проверки коэффициентов — множественные эталоны + правила «Обратите внимание»
 
 function roundTo2(num) {
     if (num === null || num === undefined) return null;
     return Math.round(parseFloat(num) * 100) / 100;
 }
 
-/**
- * Проверка коэффициента с учётом множественных эталонных значений
- * 
- * @param {Object} params
- * @param {number|null} params.actualCoefficient - коэффициент из сметы
- * @param {Array<{value: number, type: string, name: string, check: boolean}>} params.expectedCoefficients - массив эталонных коэффициентов из БД
- * @param {boolean} params.isRestoration - реставрационный ли код
- * @param {boolean} params.found - найден ли код в БД
- * @param {string} params.baseStatus - базовый статус из БД
- * @param {string} params.baseDescription - базовое описание из БД
- * 
- * @returns {Object} - результат проверки
- */
-// shareds/coefficient-analyzer.js
+function getMaxExpectedValue(coefficientChecks = []) {
+    if (!coefficientChecks.length) return null;
+    return Math.max(...coefficientChecks.map(c => c.expectedValue));
+}
 
+/**
+ * @param {Object} params
+ * @param {number|null} params.actualCoefficient
+ * @param {Array<{value: number, type: string, name: string, check: boolean}>} params.expectedCoefficients
+ * @param {boolean} params.isRestoration
+ * @param {boolean} params.found
+ * @param {string} params.baseStatus
+ * @param {string} params.baseDescription
+ */
 function evaluateCoefficientAnalysis({
     actualCoefficient,
     expectedCoefficients = [],
@@ -29,157 +28,141 @@ function evaluateCoefficientAnalysis({
     baseStatus = 'Доступен',
     baseDescription = ''
 }) {
-    // Нормализуем фактический коэффициент
     let actual = (actualCoefficient !== null && actualCoefficient !== undefined)
         ? roundTo2(actualCoefficient)
         : null;
-    
+
     const effectiveActual = (actual === null || actual === 0) ? 1 : actual;
-    
-    // Случай 1: реставрация (всегда блокируем)
+
+    // Реставрация — всегда «Нельзя применять»
     if (isRestoration) {
-        return {
+        return buildResult({
             status: 'Нельзя применять',
             description: 'Реставрационные работы (отделы 51-59). Применение запрещено.',
             statusCategory: 'notallowed',
             coefficientMatch: null,
-            expectedCoefficient: null,
             actualCoefficient: effectiveActual,
-            coefficientChecks: [],
-            allMatched: false,
-            anyMatched: false,
-            matchCount: 0,
-            totalExpected: 0,
-            // ⭐ НОВОЕ: флаг, что коэффициентная проверка пройдена
             coefficientPassed: false
-        };
+        });
     }
-    
-    // Случай 2: код не найден в БД
+
+    // Статус из БД «Нельзя применять» не перезаписываем
+    if (found && baseStatus === 'Нельзя применять') {
+        return buildResult({
+            status: 'Нельзя применять',
+            description: baseDescription || 'Применение запрещено',
+            statusCategory: 'notallowed',
+            coefficientMatch: null,
+            actualCoefficient: effectiveActual,
+            coefficientPassed: false
+        });
+    }
+
     if (!found) {
-        return {
+        return buildResult({
             status: 'НЕ НАЙДЕН',
             description: '❌ Код отсутствует в базе данных',
             statusCategory: 'warning',
             coefficientMatch: null,
-            expectedCoefficient: null,
             actualCoefficient: effectiveActual,
-            coefficientChecks: [],
-            allMatched: false,
-            anyMatched: false,
-            matchCount: 0,
-            totalExpected: 0,
-            coefficientPassed: false // ⭐
-        };
+            coefficientPassed: false
+        });
     }
-    
-    // Случай 3: в БД есть коэффициенты для проверки
+
     const totalExpected = expectedCoefficients.length;
-    
+
+    // В БД заданы эталонные коэффициенты
     if (totalExpected > 0) {
-        // Проверяем каждый эталонный коэффициент
         const coefficientChecks = expectedCoefficients.map(coeff => {
             const expectedValue = roundTo2(coeff.value);
             const isMatch = Math.abs(effectiveActual - expectedValue) <= 0.01;
-            
+
             return {
-                expectedValue: expectedValue,
+                expectedValue,
                 coefficientType: coeff.type || 'increasing',
                 coefficientName: coeff.name || '',
                 description: coeff.description || '',
-                isMatch: isMatch,
+                isMatch,
                 matchStatus: isMatch ? '✅ Совпадает' : '⚠️ Не совпадает',
                 actualValue: effectiveActual
             };
         });
-        
-        // Подсчитываем совпадения
+
         const matchCount = coefficientChecks.filter(c => c.isMatch).length;
-        const anyMatched = matchCount > 0; // ⭐ КЛЮЧЕВОЕ УСЛОВИЕ
+        const anyMatched = matchCount > 0;
         const allMatched = matchCount === totalExpected;
-        
-        // ⭐ НОВАЯ ЛОГИКА: коэффициентная проверка ПРОЙДЕНА, если anyMatched === true
-        const coefficientPassed = anyMatched;
-        
-        // Статус коэффициента
-        let status, statusCategory, description, coefficientMatch;
-        
+        const maxExpected = getMaxExpectedValue(coefficientChecks);
+
+        let status, statusCategory, description, coefficientMatch, coefficientPassed;
+
         if (anyMatched) {
-            // ✅ Коэффициентная проверка пройдена!
             coefficientMatch = true;
-            
+            coefficientPassed = true;
+            status = 'Доступен';
+            statusCategory = 'ok';
+
             if (allMatched) {
-                // Идеально: все совпали
-                status = 'Доступен';
-                statusCategory = 'ok';
                 description = `✅ Все ${totalExpected} коэффициентов соответствуют эталонным значениям`;
             } else {
-                // Часть совпала, часть — нет (но проверка пройдена!)
-                // ⭐ СТАТУС МЕНЯЕМ: теперь это просто информационное предупреждение
-                status = 'Доступен'; // ← ИЗМЕНЕНО: больше не "Обратите внимание"
-                statusCategory = 'ok';
-                
                 const matchedNames = coefficientChecks.filter(c => c.isMatch).map(c => c.coefficientName || c.expectedValue.toFixed(2)).join(', ');
                 const mismatchedNames = coefficientChecks.filter(c => !c.isMatch).map(c => c.coefficientName || c.expectedValue.toFixed(2)).join(', ');
-                
-                description = `ℹ️ Коэффициент ${effectiveActual.toFixed(2)} совпадает с одним из эталонов (${matchedNames}), но не совпадает с ${mismatchedNames}`;
+                description = `ℹ️ Коэффициент ${effectiveActual.toFixed(2)} совпадает с эталоном (${matchedNames}), но не совпадает с ${mismatchedNames}`;
             }
-        } else {
-            // ❌ Ни один коэффициент не совпал
+        } else if (maxExpected !== null && effectiveActual > maxExpected) {
+            // Ни один не совпал, фактический выше максимального эталона → «Обратите внимание»
             coefficientMatch = false;
             coefficientPassed = false;
             status = 'Обратите внимание';
             statusCategory = 'warning';
-            
+
             const expectedValues = coefficientChecks.map(c => c.expectedValue.toFixed(2)).join(', ');
-            description = `⚠️ Фактический коэффициент ${effectiveActual.toFixed(2)} не соответствует ни одному эталонному значению (${expectedValues})`;
+            description = `⚠️ Коэффициент ${effectiveActual.toFixed(2)} выше максимального эталона (${maxExpected.toFixed(2)}). Допустимые: ${expectedValues}`;
+        } else {
+            // Ни один не совпал, но не превышает максимум — допустимо
+            coefficientMatch = null;
+            coefficientPassed = true;
+            status = baseStatus === 'Обратите внимание' ? 'Обратите внимание' : 'Доступен';
+            statusCategory = status === 'Обратите внимание' ? 'warning' : 'ok';
+
+            const expectedValues = coefficientChecks.map(c => c.expectedValue.toFixed(2)).join(', ');
+            description = `ℹ️ Коэффициент ${effectiveActual.toFixed(2)} не совпадает с эталонами (${expectedValues}), но не превышает максимум ${maxExpected.toFixed(2)}`;
         }
-        
-        // Добавляем базовое описание из БД
-        let finalDescription = description;
-        if (baseDescription && baseDescription.trim() && baseDescription !== '—') {
-            let cleanBaseDesc = baseDescription.replace(/^[⚠️✅ℹ️❌📝]\s*/, '').trim();
-            if (cleanBaseDesc) {
-                finalDescription = `${cleanBaseDesc}\n${finalDescription}`;
-            }
-        }
-        
-        return {
+
+        return buildResult({
             status,
-            description: finalDescription,
+            description: mergeDescription(baseDescription, description),
             statusCategory,
             coefficientMatch,
-            expectedCoefficient: coefficientChecks.length > 0 ? coefficientChecks[0].expectedValue : null,
+            expectedCoefficient: coefficientChecks[0]?.expectedValue ?? null,
             actualCoefficient: effectiveActual,
             coefficientChecks,
             allMatched,
-            anyMatched,          // ⭐ true если хоть один совпал
+            anyMatched,
             matchCount,
             totalExpected,
-            coefficientPassed    // ⭐ НОВОЕ: true если проверка пройдена
-        };
+            coefficientPassed
+        });
     }
-    
-    // Случай 4: в БД НЕТ коэффициентов — упрощённая проверка (сравниваем с 1)
-    const simpleCheck = evaluateSimpleCoefficient(effectiveActual, baseDescription);
-    
+
+    // В БД нет коэффициентов — правило «> 1 → Обратите внимание»
+    const simpleCheck = evaluateSimpleCoefficient(effectiveActual, baseDescription, baseStatus);
+
     return {
         ...simpleCheck,
+        description: mergeDescription(baseDescription, simpleCheck.description),
         coefficientChecks: [],
         allMatched: simpleCheck.coefficientMatch === true,
         anyMatched: simpleCheck.coefficientMatch === true,
         matchCount: simpleCheck.coefficientMatch === true ? 1 : 0,
         totalExpected: 0,
-        coefficientPassed: simpleCheck.coefficientMatch === true // ⭐
+        coefficientPassed: simpleCheck.coefficientMatch === true,
+        actualCoefficient: effectiveActual
     };
 }
 
-/**
- * Упрощённая проверка, когда в БД нет коэффициентов
- */
-function evaluateSimpleCoefficient(actual, baseDescription) {
+function evaluateSimpleCoefficient(actual, baseDescription, baseStatus = 'Доступен') {
     let status, statusCategory, coefficientMatch, description;
-    
+
     if (actual > 1) {
         coefficientMatch = false;
         description = `⚠️ Повышающий коэффициент ${actual.toFixed(2)} (ожидается 1)`;
@@ -187,25 +170,61 @@ function evaluateSimpleCoefficient(actual, baseDescription) {
         statusCategory = 'warning';
     } else if (actual < 1) {
         description = `📉 Понижающий коэффициент ${actual.toFixed(2)} (допустимо)`;
-        status = 'Доступен';
-        statusCategory = 'ok';
+        status = baseStatus === 'Обратите внимание' ? 'Обратите внимание' : 'Доступен';
+        statusCategory = status === 'Обратите внимание' ? 'warning' : 'ok';
         coefficientMatch = null;
     } else {
         description = `✅ Коэффициент 1 (норма)`;
-        status = 'Доступен';
-        statusCategory = 'ok';
+        status = baseStatus === 'Обратите внимание' ? 'Обратите внимание' : 'Доступен';
+        statusCategory = status === 'Обратите внимание' ? 'warning' : 'ok';
         coefficientMatch = true;
     }
-    
-    // Добавляем базовое описание из БД
+
     if (baseDescription && baseDescription.trim() && baseDescription !== '—' && actual !== 1) {
-        let cleanBaseDesc = baseDescription.replace(/^[⚠️✅ℹ️❌📝]\s*/, '').trim();
-        if (cleanBaseDesc) {
-            description = `${cleanBaseDesc}\n${description}`;
-        }
+        description = mergeDescription(baseDescription, description);
     }
-    
+
     return { status, description, statusCategory, coefficientMatch };
+}
+
+function mergeDescription(baseDescription, message) {
+    if (!baseDescription || !baseDescription.trim() || baseDescription === '—') {
+        return message;
+    }
+    const cleanBaseDesc = baseDescription.replace(/^[⚠️✅ℹ️❌📝📌🚫]\s*/, '').trim();
+    if (!cleanBaseDesc) return message;
+    if (message.includes(cleanBaseDesc)) return message;
+    return `${cleanBaseDesc}\n${message}`;
+}
+
+function buildResult({
+    status,
+    description,
+    statusCategory,
+    coefficientMatch,
+    expectedCoefficient = null,
+    actualCoefficient,
+    coefficientChecks = [],
+    allMatched = false,
+    anyMatched = false,
+    matchCount = 0,
+    totalExpected = 0,
+    coefficientPassed = false
+}) {
+    return {
+        status,
+        description,
+        statusCategory,
+        coefficientMatch,
+        expectedCoefficient,
+        actualCoefficient,
+        coefficientChecks,
+        allMatched,
+        anyMatched,
+        matchCount,
+        totalExpected,
+        coefficientPassed
+    };
 }
 
 function encodeCoefficientMatch(value) {
@@ -223,5 +242,6 @@ function decodeCoefficientMatch(value) {
 module.exports = {
     evaluateCoefficientAnalysis,
     encodeCoefficientMatch,
-    decodeCoefficientMatch
+    decodeCoefficientMatch,
+    getMaxExpectedValue
 };

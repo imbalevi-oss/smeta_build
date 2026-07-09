@@ -556,6 +556,48 @@ const STOP_WORDS = [
     'минстрой', 'поправка', 'примечание', 'сноска', 'цена поставщака'
 ];
 
+// Строки с порядковым номером, но НЕ «цена поставщика»
+const SUPPLIER_PRICE_EXCLUSIONS = [
+    'итого', 'всего', 'подытог', 'подытого', 'раздел', 'подраздел',
+    'сметная стоимость', 'строительные работы', 'монтажные работы',
+    'ндс', 'налог', 'зп', 'эм', 'мр', 'нр', 'сп', 'зтр',
+    'трудозатраты', 'накладные расходы', 'сметная прибыль',
+    'материальные ресурсы', 'машины и механизмы', 'фот',
+    'шифр', 'расценки', 'наименование', 'ед.изм', 'п/п'
+];
+
+function isExcludedFromSupplierPrice(codeRaw = '', name = '') {
+    const text = `${codeRaw || ''} ${name || ''}`.toLowerCase().trim();
+    if (!text) return true;
+
+    return SUPPLIER_PRICE_EXCLUSIONS.some(marker => text.includes(marker));
+}
+
+/**
+ * Цена поставщика: есть порядковый номер, нет шифра, не служебная строка
+ */
+function isSupplierPricePosition({ codeRaw = '', name = '', positionNumber = '' } = {}) {
+    if (!positionNumber || String(positionNumber).trim() === '') {
+        return false;
+    }
+
+    if (isExcludedFromSupplierPrice(codeRaw, name)) {
+        return false;
+    }
+
+    const extracted = extractCodeFromStrings(String(codeRaw || '').trim());
+    if (extracted.code) {
+        return false;
+    }
+
+    const trimmed = String(codeRaw || '').trim();
+    if (!trimmed) {
+        return false;
+    }
+
+    return true;
+}
+
 function containsStopWords(str) {
     const lowerStr = str.toLowerCase();
     for (const word of STOP_WORDS) {
@@ -1803,5 +1845,8 @@ module.exports = {
     COLUMN_DEFINITIONS,
     detectColumn,
     detectByContent,
-    detectAllColumns
+    detectAllColumns,
+    isExcludedFromSupplierPrice,
+    isSupplierPricePosition,
+    SUPPLIER_PRICE_EXCLUSIONS
 };
